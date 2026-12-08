@@ -3,6 +3,13 @@ patchedDependencies:
 # 2026-10-21 Task17：jsdoc 的 dev-only markdown-it 14.3.2 有 high／low advisory，固定到修補版。
 # 2026-11-14：eslint／typescript-estree 的 dev-only minimatch 10.x 有 GHSA-g3hv-75wg-m249（<11.0.1），
 # 上游僅用 minimatch()／Minimatch#match，未用 11.0 移除的 makeRe 等 API，固定到修補版。
+# 2026-12-08：minimatch 11.0.6–11.0.9 有 GHSA-3924-r96c-gp9w，10.x 與 eslint 直接依賴的 11.x 一併固定到 11.0.11（依賴與 11.0.8 相同）；
+# eslint 的 dev-only cross-spawn 7.0.x 有 Windows 指令注入 GHSA-ghv9-86vm-4v8m／GHSA-m6qr-m48x-3xhh／GHSA-w3gc-668g-rf8f，
+# 固定到同主版本修補版 7.1.2（依賴與授權不變）。
 overrides:
   markdown-it: 14.3.3
-  'minimatch@10': 11.0.8
+  'minimatch@10': 11.0.11
+  'minimatch@11': 11.0.11
+  'cross-spawn@7': 7.1.2
+minimumReleaseAgeExclude:
+  - minimatch@11.0.11
