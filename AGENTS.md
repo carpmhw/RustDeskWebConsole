@@ -20,6 +20,7 @@
 - 刪除舊文件前，先將有效需求、決策、限制、PASS／FAIL 與未完成項目整合至所選流程文件並更新引用，不得改判或隱去歷史失敗與阻塞。刪除範圍須明確指定，不憑檔名或日期批次清除；仍在使用的規格、fixture、原始證據及授權／來源資料不可刪。
 - 一次性診斷、校準或探針腳本放 `artifacts/`（Git 忽略），不進 repo；只有長期由 CI 或 runner 使用的工具才放 `frontend/e2e/scripts/` 或 `tools/`。診斷結論整合至所選流程文件。
 - `README.md` 只維護產品介紹、功能與支援限制、架構、啟動與設定、開發／測試入口及必要來源連結；除使用者明確要求外，不寫入單次驗證結果、通過數量、執行日期或驗收歷程，功能與支援限制只在實際行為或支援範圍變更時更新。產品使用文件、授權／第三方來源聲明與 pinned 協定雜湊依實際變更維護。
+- 變更啟動指令、連接埠或工具需求時，同步檢查 `README.md` 與 `AGENTS.md`，更新受影響的說明。版本優先引用專案設定檔，避免多處維護。
 - `docs/`、`openspec/` 與代理工具資料夾依現有 `.gitignore` 留本機，不強制加入 Git，也不為交付改動忽略規則。
 
 ## 目錄導覽
@@ -47,8 +48,8 @@
 
 ## 程式與資料規範
 
-- 所有手寫函數、方法與測試函數添加繁體中文註解，說明目的或重要限制；工具生成檔保留原格式。
-- 遵守 `.editorconfig`：UTF-8、LF、檔尾換行；C# 四空白，其餘預設兩空白。前端遵循現有 ESLint／Prettier 設定，不做無關的全庫格式化。
+- 新增或修改的手寫函數、方法與建構式須以繁體中文註解說明意圖、取捨或重要限制；簡單的屬性 getter 除外。本專案的測試函數也須註明驗證目的。未修改的程式不必補註解，工具生成檔保留原格式。
+- 遵守 `.editorconfig`：預設 UTF-8、LF、檔尾換行；EF migration 的 C# 檔與指定的 Windows PowerShell 腳本保留 UTF-8 BOM。C# 四空白，其餘預設兩空白。前端遵循現有 ESLint／Prettier 設定，不做無關的全庫格式化。
 - 後端維持 nullable、warnings-as-errors、分析器及 NuGet audit；不以停用檢查、Native AOT 或 trimming 迴避問題。
 - 沿用現有服務分層、DTO、錯誤碼與取消機制，避免將業務邏輯堆進 `Program.cs` 或頁面。新增介面行為同步檢查前後端契約。
 - 前端沿用現有 Vue／TypeScript、Pinia、Vue Router、vue-i18n 和原生元件；使用既有主題色票，介面文字更新相應語系。
@@ -84,7 +85,7 @@
 
 ### 常用指令
 
-所有指令與工具測試（含 `node --test`）皆在儲存庫根目錄執行，與 CI 相同。使用 .NET 10 SDK（依 `global.json`）、Node.js 24／Corepack、`frontend/package.json` 指定的 pnpm 與 Docker Compose。以下僅列常用入口，完整檢查集合（fixture 完整性、fzstd patch、授權、E2E 工具回歸等）以 `.github/workflows/ci.yml` 為準。
+所有指令從儲存庫根目錄發起。工具測試（含 `node --test`）在根目錄執行；前端使用 `(cd frontend && corepack pnpm …)`，讓 Corepack 讀取 `frontend/package.json` 指定的 pnpm 版本。另需 .NET SDK（依 `global.json`）、Node.js 24／Corepack 與 Docker Compose。以下僅列常用入口，完整檢查集合以 `.github/workflows/ci.yml` 為準。
 
 ```sh
 # 還原依賴：不可刪除鎖檔或取消 locked／frozen 模式解決還原失敗
@@ -100,6 +101,8 @@ dotnet format RdWeb.sln --verify-no-changes --no-restore
 # 前端：局部用 (cd frontend && corepack pnpm test src/相關檔案.test.ts)
 (cd frontend && corepack pnpm lint)
 (cd frontend && corepack pnpm test)    # 含 proto 生成與 Vitest
+# 涉及重連代理時另跑，未包含在一般 pnpm test
+(cd frontend && corepack pnpm exec vitest run --config e2e/config/vitest.reconnect-proxy.config.ts)
 (cd frontend && corepack pnpm build)   # 含 proto 生成、vue-tsc 與 Vite
 
 # 工具與文件
@@ -108,7 +111,10 @@ git diff --check
 ```
 
 - 首次 build／test 可能下載 pinned proto；離線快取仍須通過雜湊驗證。
-- 工具修改跑 ESLint、對應 `tools/test-*.mjs` 或 `frontend/e2e/scripts/test-*.mjs` 與指定檔案的 Prettier；依賴或第三方來源修改跑 `pnpm audit`、`dotnet list RdWeb.sln package --vulnerable --include-transitive`、`node tools/licenses.mjs` 並更新 `THIRD_PARTY_NOTICES.md`；純 Markdown 修改只跑 `frontend/node_modules/.bin/prettier --check <修改的檔案>`；修改 `README.md`、`AGENTS.md` 或 `frontend/e2e/README.md` 時可改跑 `node tools/ci.mjs docs`（與 CI 相同的格式與相對連結檢查）。
+- 工具修改跑 ESLint、對應 `tools/test-*.mjs` 或 `frontend/e2e/scripts/test-*.mjs` 與指定檔案的 Prettier。
+- 依賴或鎖檔變更：前端跑 `(cd frontend && corepack pnpm audit --audit-level high)`，後端跑 `dotnet list RdWeb.sln package --vulnerable --include-transitive`，影響兩端時兩者都跑。依賴、鎖檔或第三方來源變更另跑 `node tools/licenses.mjs`，依實際變更更新 `THIRD_PARTY_NOTICES.md`。
+- 只有全部變更都符合 `isDocumentationPath` 時，才採用純文件快檢：執行 `node tools/ci.mjs docs` 檢查格式與相對連結。未納入 Git 的本機文件另以 `frontend/node_modules/.bin/prettier --check <修改的檔案>` 檢查。協定、授權與 fixture 文件依其用途執行對應驗證。
+- 更新 nginx 映像時，`deploy/` 各 Dockerfile 與 `frontend/e2e/docker/` 兩份部署測試 Compose 的外層 nginx 須鎖定同一 digest。執行 `node --test tools/test-nginx-base.mjs` 檢查 Dockerfile，另行核對兩份 Compose。
 - Python 工具以 `python3 -B` 執行，例如 `python3 -B frontend/e2e/scripts/test_build_receiver_native_supervisor.py`；`tools/prepare-*.py` 只在重新產生 fixture 時使用（指令見 `frontend/src/rdweb/__fixtures__/CLIPBOARD_FIXTURES.md`），產生後跑 `node --test tools/test-clipboard-fixture-integrity.mjs` 等對應完整性檢查。
 - `frontend/e2e/scripts/` 的 `.ps1`／`.cs` 需 Windows 真機或操作者 runtime；Linux 只能跑對應 `test-windows-*.mjs` 的契約檢查，須回報 Windows 端未驗。`scripts/test-*.mjs` 也含需要 Docker 或真實 runtime 的診斷，不可整個 glob 當單元測試。
 

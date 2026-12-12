@@ -14,7 +14,7 @@ RustDesk／hbb_common／RustDesk Server 由原作者 RustDesk contributors／Pur
 
 M1-C 前端新增 vue-router 5.4.0、pinia 4.0.3、vue-i18n 11.4.22（2026-11-02 由 11.4.13 升級以修補 GHSA-83rm-6c8r-g728；2026-12-08 由 11.4.14 升級以修補 GHSA-9qc3-h48f-7h96、GHSA-786j-gfwp-vhm5）、qrcode 1.5.4，皆為 MIT，使用計畫內套件。QRCode 在瀏覽器本地產生，沒有外部 QR 服務；未加入其它 UI／OTP／DOM 模擬相依。完整間接授權由 pnpm lockfile 與 metadata 工具追蹤。
 
-M1-B 新增：Microsoft.AspNetCore.Authentication.JwtBearer 10.0.12（MIT，官方 LTS JWT 驗證）與 Otp.NET 1.4.1（MIT，2025-12 穩定版、net10.0、RFC 6238）。JWT 發行使用 JwtBearer 的間接 IdentityModel 相依，沒有另外新增套件。
+M1-B 新增：Microsoft.AspNetCore.Authentication.JwtBearer 10.0.12（MIT，官方 LTS JWT 驗證）與 Otp.NET 1.4.1（MIT，2025-12 穩定版、net10.0、RFC 6238）。JWT 發行使用 JwtBearer 的間接 IdentityModel 相依。API 直接指定 [Microsoft.Bcl.Cryptography 10.0.16](https://www.nuget.org/packages/Microsoft.Bcl.Cryptography/10.0.16)（MIT），取代 Microsoft.IdentityModel.Tokens 間接引入的 10.0.2，以修補 [GHSA-jhxf-6qff-p2jg](https://github.com/advisories/GHSA-jhxf-6qff-p2jg)。
 
 | 套件                                                     | 版本            | 授權         | 選型依據                                                        |
 | -------------------------------------------------------- | --------------- | ------------ | --------------------------------------------------------------- |
