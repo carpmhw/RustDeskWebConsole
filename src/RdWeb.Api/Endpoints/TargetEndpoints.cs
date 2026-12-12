@@ -10,13 +10,15 @@ public static class TargetEndpoints
     public static void Map(WebApplication app)
     {
         var group = app.MapGroup("/api/v1/targets").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("auth-work");
-        group.MapGet("/", ListAsync); group.MapGet("/{id:guid}", GetAsync); group.MapPost("/", CreateAsync); group.MapPut("/{id:guid}", UpdateAsync); group.MapDelete("/{id:guid}", DeleteAsync);
+        group.MapGet("/", ListAsync); group.MapGet("/groups", GroupsAsync); group.MapGet("/{id:guid}", GetAsync); group.MapPost("/", CreateAsync); group.MapPut("/{id:guid}", UpdateAsync); group.MapDelete("/{id:guid}", DeleteAsync);
         group.MapGet("/{id:guid}/permissions", GetPermissionsAsync); group.MapPut("/{id:guid}/permissions", SetPermissionsAsync);
         group.MapPost("/{id:guid}/password/reveal", RevealAsync);
         group.MapPost("/import", ImportAsync); group.MapGet("/export", ExportAsync); group.MapPost("/bulk-delete", BulkDeleteAsync);
     }
     // 僅metadata分頁，無任意SQL排序。
     private static async Task<IResult> ListAsync(ClaimsPrincipal principal, TargetService service, CancellationToken ct, string? q = null, string? group = null, int page = 1, int page_size = 20) => Results.Ok(await service.ListAsync(principal, q, group, page, page_size, ct));
+    // 唯讀群組建議沿用目標群組的授權與限流，只回群組名稱。
+    private static async Task<IResult> GroupsAsync(ClaimsPrincipal principal, TargetService service, CancellationToken ct, string? q = null) => Results.Ok(await service.GroupsAsync(principal, q, ct));
     // 安全詳情投影。
     private static async Task<IResult> GetAsync(Guid id, ClaimsPrincipal principal, TargetService service, CancellationToken ct) => Results.Ok(await service.GetAsync(principal, id, ct));
     // Creator不可由client覆寫。

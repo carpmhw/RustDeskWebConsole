@@ -23,6 +23,16 @@ public sealed class TargetService(AppDbContext database, SessionValidator sessio
         var items = new List<object>(); foreach (var target in rows) items.Add(await ViewAsync(actor, target, ct));
         return new { count, page, page_size = pageSize, items };
     }
+    // 群組建議只取自可見集合，不受目標分頁限制；多取一筆判斷截斷，讓前端提示縮小範圍而非回傳完整清單。
+    public async Task<object> GroupsAsync(ClaimsPrincipal principal, string? q, CancellationToken ct)
+    {
+        var actor = await sessions.RequireAsync(principal, cancellationToken: ct);
+        if (q?.Length > 64) throw new AuthException("invalid_request", 400);
+        var query = policy.VisibleTargets(actor).Where(target => target.GroupName != null && target.GroupName != "").Select(target => target.GroupName!);
+        if (!string.IsNullOrWhiteSpace(q)) query = query.Where(group => group.Contains(q));
+        var groups = await query.Distinct().OrderBy(group => group).Take(51).ToListAsync(ct);
+        return new { items = groups.Take(50), truncated = groups.Count > 50 };
+    }
     // 詳情安全DTO，沒有secret FK或cipher。
     public async Task<object> GetAsync(ClaimsPrincipal principal, Guid id, CancellationToken ct)
     { var actor = await sessions.RequireAsync(principal, cancellationToken: ct); return await ViewAsync(actor, await policy.FindVisibleAsync(actor, id, ct), ct); }

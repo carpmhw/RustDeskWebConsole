@@ -41,6 +41,24 @@ public sealed class TargetTransferTests
         using var deleted = await owner.PostAsJsonAsync("/api/v1/targets/bulk-delete", new { items = ids.Select(id => new { id, version = 1 }) }); Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         Assert.Equal(0, await database.Targets.CountAsync()); Assert.Equal(0, await database.EncryptedSecrets.CountAsync());
     }
+    // 群組建議與以該群組匯出的CSV使用同一可見集合：角色授權後兩者同時出現，未授權者兩者皆無。
+    [Fact]
+    public async Task GroupSuggestionsMatchExportVisibility()
+    {
+        await using var factory = new TestApplicationFactory(); var server = await TargetIntegrationTests.SeedServerAsync(factory);
+        using var admin = await TargetIntegrationTests.LoginAsync(factory, "admin", "admin"); using var viewer = await TargetIntegrationTests.LoginAsync(factory, "viewer", "viewer");
+        using var created = await admin.PostAsJsonAsync("/api/v1/targets", new { name = "granted-marker", server_id = server, rustdesk_id = "granted", group_name = "shared-group" });
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        // 以viewer視角取得建議與依建議匯出的CSV，兩者必須同時有或同時無。
+        async Task<(bool Suggested, bool Exported)> ViewAsync()
+        {
+            using var groups = await viewer.GetAsync("/api/v1/targets/groups?q=shared"); var suggested = (await groups.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray().Any(item => item.GetString() == "shared-group");
+            using var export = await viewer.GetAsync("/api/v1/targets/export?group=shared-group"); return (suggested, (await export.Content.ReadAsStringAsync()).Contains("granted-marker"));
+        }
+        Assert.Equal((false, false), await ViewAsync());
+        using var granted = await admin.PutAsJsonAsync($"/api/v1/targets/{id}/permissions", new { version = 1, grants = new[] { new { role = "viewer", can_connect = false, can_view_password = false, can_edit = false } } }); Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        Assert.Equal((true, true), await ViewAsync());
+    }
     // Export只可見資料，批刪含隱藏target不刪任何資料，viewer不能import。
     [Fact]
     public async Task TransferRespectsVisibilityAndBatchPermissions()
