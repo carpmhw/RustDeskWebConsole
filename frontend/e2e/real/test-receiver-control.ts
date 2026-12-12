@@ -193,7 +193,7 @@ export async function openSavedReceiverConsole(
       (await row.getByRole('cell', { name: trusted.peerId, exact: true }).count()) !== 1
     )
       throw new Error('receiver_unavailable')
-    const link = row.getByRole('link', { name: '連線', exact: true })
+    const link = row.getByRole('link', { name: /^連線到「/ })
     const href = await link.getAttribute('href')
     if (!href) throw new Error('receiver_unavailable')
     onStage?.('ready_policy')

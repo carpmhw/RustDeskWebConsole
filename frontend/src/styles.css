@@ -1102,6 +1102,204 @@ textarea {
     min-width: 640px;
   }
 }
+/* 目標清單：篩選按鈕列只在窄版出現；寬版篩選永遠展開。 */
+.filter-toggle-row {
+  display: none;
+}
+.target-filters > .button-row {
+  margin: 0;
+}
+.target-filters > .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.target-filters .text-button {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+.list-status:empty {
+  display: none;
+}
+.list-status {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+  color: var(--muted);
+}
+/* 列與清單選單是 auto popover：top layer 不受表格捲動裁切，位置由開啟時的觸發鈕計算。 */
+.target-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 180px; /* px-allow: 選單最小寬度 */
+  max-height: calc(100dvh - 16px); /* px-allow: 上下各 8px 視窗留白 */
+  overflow: auto;
+  padding: var(--space-1);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.target-menu:popover-open {
+  display: grid;
+  gap: var(--space-half);
+}
+.target-menu > button,
+.target-menu > .file-button {
+  justify-content: flex-start;
+  width: 100%;
+  border-color: transparent;
+}
+.target-table .target-more {
+  display: none;
+}
+.target-table .empty-row button {
+  margin-inline-start: var(--space-2);
+}
+.target-detail-list {
+  display: grid;
+  gap: var(--space-half);
+  margin: var(--space-1) 0 0;
+}
+.target-detail-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+.target-detail-list dt {
+  color: var(--muted);
+}
+.target-detail-list dt::after {
+  content: '：';
+}
+.target-detail-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* 窄版改為精簡列表：每列顯示名稱、ID、群組與連線，次要欄位收進詳細資料，主要觸控區至少 44px。 */
+@media (max-width: 640px) {
+  .filter-toggle-row {
+    display: flex;
+    padding: var(--space-3) var(--space-3) var(--space-2);
+  }
+  .target-filters:not(.is-open) {
+    display: none;
+  }
+  .filter-toggle,
+  .list-menu-trigger,
+  .batch-bar button,
+  .target-menu > button,
+  .target-menu > .file-button,
+  .target-table .row-actions :is(a, button),
+  .target-table .empty-row button,
+  .target-table summary,
+  .pagination button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .batch-bar {
+    margin-inline-start: 0;
+  }
+  .list-status {
+    padding: 0 var(--space-3) var(--space-2);
+  }
+  .target-table {
+    min-width: 0;
+  }
+  .target-table,
+  .target-table tbody {
+    display: block;
+  }
+  .target-table thead {
+    display: none;
+  }
+  .target-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name actions'
+      'id actions'
+      'group actions'
+      'more more';
+    gap: 0 var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--soft-line);
+  }
+  .target-table.has-select tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'select name actions'
+      'select id actions'
+      'select group actions'
+      '. more more';
+  }
+  .target-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .target-table tbody :is(td, th) {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .target-table tbody th {
+    position: static;
+    grid-area: name;
+  }
+  .target-table .target-select {
+    grid-area: select;
+  }
+  .target-table .target-id {
+    grid-area: id;
+  }
+  .target-table .target-group {
+    grid-area: group;
+  }
+  .target-table .target-id::before,
+  .target-table .target-group::before {
+    content: attr(data-label) '：';
+    color: var(--muted);
+  }
+  .target-table .target-secondary {
+    display: none;
+  }
+  .target-table .target-more {
+    display: block;
+    grid-area: more;
+  }
+  .target-table summary {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .target-table .target-actions {
+    grid-area: actions;
+    align-self: center;
+  }
+  .target-table .row-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .target-table tbody tr.target-state-row {
+    display: block;
+  }
+  .target-check {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .console-toolbar {
   display: flex;
   flex-wrap: wrap;

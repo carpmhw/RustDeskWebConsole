@@ -247,8 +247,13 @@ test('long management rows keep actions reachable', async ({ page }) => {
         false,
       )
       await expect(page.locator('.table-scroll')).toHaveCSS('overflow-x', 'auto')
-      await row.getByRole('button', { name: '刪除', exact: true }).scrollIntoViewIfNeeded()
+      // 管理操作收在列選單：觸發鈕可捲入視窗，展開後刪除項目位於top layer且在視窗內。
+      const menu = row.getByRole('button', { name: `「${longTargetName}」的更多操作`, exact: true })
+      await menu.scrollIntoViewIfNeeded()
+      await expect(menu).toBeInViewport()
+      await menu.click()
       await expect(row.getByRole('button', { name: '刪除', exact: true })).toBeInViewport()
+      await page.keyboard.press('Escape')
     }
     await page.goto(base + '/preferences')
     await page.getByLabel('語言').selectOption('en')
@@ -266,8 +271,8 @@ test('long management rows keep actions reachable', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(
       false,
     )
-    await row.getByRole('link', { name: 'Connect', exact: true }).scrollIntoViewIfNeeded()
-    await expect(row.getByRole('link', { name: 'Connect', exact: true })).toBeInViewport()
+    await row.getByRole('link', { name: /^Connect to “/ }).scrollIntoViewIfNeeded()
+    await expect(row.getByRole('link', { name: /^Connect to “/ })).toBeInViewport()
     await page.goto(base + '/servers')
     const saved = page.locator('tbody tr').filter({ hasText: 'public-development-server-' })
     await expect(saved.locator('.status-pill--neutral')).toHaveText('Enabled')
@@ -288,8 +293,15 @@ for (const role of ['admin', 'operator', 'viewer'] as const) {
       const row = page.locator('tbody tr').filter({ hasText: longTargetName })
       await expect(row).toHaveCount(1)
       const allowed = role !== 'viewer'
-      const connect = row.getByRole('link', { name: '連線', exact: true })
+      const connect = row.getByRole('link', {
+        name: `連線到「${longTargetName}」（在新分頁開啟）`,
+        exact: true,
+      })
       await expect(connect).toHaveCount(allowed ? 1 : 0)
+      // 次要操作只在列選單內；viewer沒有任何獲准項目時不呈現選單。
+      const menu = row.getByRole('button', { name: `「${longTargetName}」的更多操作`, exact: true })
+      await expect(menu).toHaveCount(allowed ? 1 : 0)
+      if (allowed) await menu.click()
       await expect(row.getByRole('button', { name: '顯示密碼', exact: true })).toHaveCount(
         allowed ? 1 : 0,
       )
@@ -304,7 +316,7 @@ for (const role of ['admin', 'operator', 'viewer'] as const) {
         await expect(connect).toHaveAttribute('rel', 'noopener noreferrer')
         expect(new URL((await connect.getAttribute('href')) ?? '', page.url()).search).toBe('')
         await expect(remove).toHaveClass(/danger/)
-        await expect(page.getByRole('button', { name: '刪除所選', exact: true })).toBeDisabled()
+        await expect(page.getByRole('button', { name: '刪除所選', exact: true })).toHaveCount(0)
       }
     } finally {
       await fixture.context.dispose()

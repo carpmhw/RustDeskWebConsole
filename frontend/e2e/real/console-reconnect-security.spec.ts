@@ -258,7 +258,7 @@ test('retry rate limit stops reconnect', async ({
     await page
       .locator('tbody tr')
       .filter({ hasText: fixture.name })
-      .getByRole('link', { name: '連線', exact: true })
+      .getByRole('link', { name: /^連線到「/ })
       .click()
     const opened = await popup
     await opened.bringToFront()

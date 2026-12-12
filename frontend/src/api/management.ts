@@ -51,6 +51,10 @@ export interface TargetPage {
   page_size: number
   items: TargetRow[]
 }
+export interface TargetGroups {
+  items: string[]
+  truncated: boolean
+}
 export interface TargetGrant {
   user_id: string | null
   role: 'operator' | 'viewer' | null

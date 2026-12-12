@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { base, createFixture, loginUi, resetStack } from './helpers/fixtures'
+import { api, base, createFixture, loginUi, resetStack } from './helpers/fixtures'
 
 // 每輪只重建本輪核准的管理fixture，不改正式quota或建立遠端連線。
 test.beforeEach(() => resetStack())
@@ -102,6 +102,104 @@ test('all non-streaming pages adapt to both locales themes and four widths', asy
       'workspace_layout_matrix_observed,' +
         JSON.stringify({ layouts, remoteAttempts: attempts, workers }),
     )
+  } finally {
+    await fixture.context.dispose()
+  }
+})
+
+// 目標清單在390px改為精簡列表、桌面保留表格；兩語系兩主題下只量幾何與可見性，不擷取DOM內容。
+test('target list uses a compact list on narrow screens and a table on desktop', async ({
+  page,
+}) => {
+  const fixture = await createFixture('admin')
+  try {
+    const server = await api<{ id: string }>(
+      fixture.context,
+      'servers',
+      'POST',
+      {
+        name: 'layout-server',
+        id_server: 'server.example:21116',
+        relay_server: 'relay.example:21117',
+        public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        transport: 'tcp',
+        enabled: true,
+        allow_private_network: false,
+        version: 0,
+      },
+      fixture.admin.access_token,
+    )
+    await api(
+      fixture.context,
+      'targets',
+      'POST',
+      {
+        name: 'layout-target-' + 'narrow-'.repeat(6),
+        server_id: server.id,
+        rustdesk_id: 'layout-123456789',
+        group_name: 'layout-group',
+      },
+      fixture.admin.access_token,
+    )
+    await loginUi(page, fixture.user.username)
+    for (const locale of ['zh-TW', 'en']) {
+      await page.goto(base + '/preferences')
+      await page.getByLabel(/^(語言|Language)$/).selectOption(locale)
+      await page.locator('[data-theme-choice="system"]').click()
+      await page.goto(base + '/targets')
+      const row = page.locator('tbody tr').filter({ hasText: 'layout-group' })
+      await expect(row).toHaveCount(1)
+      for (const theme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: theme })
+        await page.setViewportSize({ width: 390, height: 844 })
+        await checkLayout(page, theme)
+        // 名稱、ID、群組與連線不需橫捲即完整位於視窗寬度內。
+        for (const part of [
+          row.locator('.target-name'),
+          row.locator('.target-id'),
+          row.locator('.target-group'),
+          row.locator('.row-actions a'),
+        ]) {
+          await expect(part).toBeVisible()
+          const box = (await part.boundingBox())!
+          expect(box.x >= 0 && box.x + box.width <= 390).toBe(true)
+        }
+        await expect(page.locator('.target-table thead')).toBeHidden()
+        await expect(row.locator('.target-secondary').first()).toBeHidden()
+        // 主要觸控目標至少44×44 CSS px。
+        for (const target of [
+          row.locator('.row-actions a'),
+          row.locator('.row-actions > button'),
+          row.locator('.target-check'),
+          row.locator('summary'),
+          page.locator('.filter-toggle'),
+          page.locator('.list-menu-trigger'),
+        ]) {
+          const box = (await target.boundingBox())!
+          expect(box.width >= 44 && box.height >= 44).toBe(true)
+        }
+        // 篩選預設收合，展開後可見；次要欄位收在詳細資料。
+        const toggle = page.locator('.filter-toggle')
+        await expect(page.locator('#target-filters')).toBeHidden()
+        await toggle.click()
+        await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+        await expect(page.locator('#target-filters')).toBeVisible()
+        await checkLayout(page, theme)
+        await toggle.click()
+        await row.locator('summary').click()
+        await expect(row.locator('.target-detail-list')).toBeVisible()
+        await checkLayout(page, theme)
+        await row.locator('summary').click()
+        // 桌面保留表格欄位，窄版專用控制不呈現。
+        await page.setViewportSize({ width: 1024, height: 900 })
+        await checkLayout(page, theme)
+        await expect(page.locator('.target-table thead')).toBeVisible()
+        await expect(row.locator('.target-secondary').first()).toBeVisible()
+        await expect(row.locator('.target-more')).toBeHidden()
+        await expect(page.locator('.filter-toggle')).toBeHidden()
+        await expect(page.locator('#target-filters')).toBeVisible()
+      }
+    }
   } finally {
     await fixture.context.dispose()
   }

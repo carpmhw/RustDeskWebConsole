@@ -44,7 +44,7 @@ for (const transport of ['tcp', 'ws']) {
       const row = page.locator('tbody tr').filter({ hasText: 'official-login-target' })
       await expect(row).toHaveCount(1)
       const popup = context.waitForEvent('page')
-      await row.getByRole('link', { name: '連線', exact: true }).click()
+      await row.getByRole('link', { name: /^連線到「/ }).click()
       const console = await popup
       const wrong: string[] = []
       // 真正deep reload的Worker／HTTP資源也只能走掛載prefix，診斷只存pathname。

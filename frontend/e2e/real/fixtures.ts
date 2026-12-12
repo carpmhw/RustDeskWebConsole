@@ -97,7 +97,7 @@ export async function openOfficialConsole(page: Page, fixture: OfficialFixture):
   await page
     .locator('tbody tr')
     .filter({ hasText: fixture.name })
-    .getByRole('link', { name: '連線', exact: true })
+    .getByRole('link', { name: /^連線到「/ })
     .click()
   const consolePage = await popup
   await consolePage.bringToFront()
