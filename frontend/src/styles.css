@@ -1362,16 +1362,83 @@ textarea {
 }
 .console-workspace-panel {
   display: grid;
-  grid-template-rows: auto auto minmax(160px, 1fr);
+  grid-template-rows: minmax(160px, 1fr);
   min-height: 0;
   min-width: 0;
 }
+/* 工具、狀態與畫面的共同容器，也是全螢幕對象；一般模式依序排列三列。 */
+.console-stage {
+  display: grid;
+  grid-template-rows: auto auto minmax(160px, 1fr);
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: inherit;
+}
+.console-stage:fullscreen {
+  border-radius: 0;
+}
 .console-workspace-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   padding: var(--space-1) var(--space-3);
   background: var(--raised);
   border-radius: var(--panel-radius) var(--panel-radius) 0 0;
   border-bottom: 1px solid var(--soft-line);
   min-width: 0;
+}
+.console-toolbar-tools {
+  flex: 1;
+  min-width: 0;
+}
+.console-toolbar-handle,
+.console-toolbar-essential {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.console-toolbar-essential {
+  margin-inline-start: auto;
+}
+.console-toolbar-handle button,
+.console-toolbar-essential button {
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-2);
+}
+/* 專注或全螢幕：狀態留在畫面上方獨立一列（閒置警告不被覆蓋），工具列浮在畫面頂端。 */
+.console-stage--floating {
+  grid-template-rows: auto minmax(160px, 1fr);
+}
+.console-stage--floating > .console-workspace-status {
+  grid-row: 1;
+}
+.console-stage--floating > .console-workspace-surface,
+.console-stage--floating > .console-workspace-toolbar,
+.console-stage--floating > .console-toolbar-reveal {
+  grid-row: 2;
+  grid-column: 1;
+}
+.console-stage--floating > .console-workspace-toolbar {
+  z-index: 3;
+  align-self: start;
+  /* 靠起始側固定，收合前後展開鈕位置不變，指標不會因版面位移而誤觸懸停。 */
+  justify-self: start;
+  margin-inline-start: var(--space-1);
+  max-width: calc(100% - 16px); /* px-allow: 左右各 8px 留白 */
+  max-height: calc(100% - 16px); /* px-allow: 上下各 8px 留白，工具過長時捲動 */
+  margin-top: var(--space-1);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  box-shadow: 0 4px 16px #0006;
+}
+/* 頂端感應條讓滑鼠移到畫面上緣即可展開；位於工具列之下，不攔截畫面其他區域。 */
+.console-stage--floating > .console-toolbar-reveal {
+  z-index: 2;
+  align-self: start;
+  height: var(--space-1);
 }
 .console-workspace .console-toolbar {
   margin: 0;
@@ -1428,6 +1495,23 @@ textarea {
 }
 .console-workspace-status .error-message {
   flex-basis: 100%;
+}
+/* 鍵鼠去向提示以起始側色條與顏色區分，深淺主題沿用語意色票。 */
+.console-control-state {
+  padding-inline-start: var(--space-1);
+  border-inline-start: 3px solid var(--line);
+  font-weight: 600;
+}
+.console-control-state[data-control-state='active'] {
+  border-color: var(--success);
+  color: var(--success);
+}
+.console-control-state[data-control-state='paused'] {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+.console-control-state[data-control-state='view_only'] {
+  color: var(--muted);
 }
 .console-workspace-surface {
   display: grid;

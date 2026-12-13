@@ -15,6 +15,7 @@ import { ClipboardController } from '../rdweb/clipboard-controller'
 import { ClipboardDialog } from '../rdweb/clipboard-dialog'
 import { interactionClock } from '../rdweb/interaction-limits'
 import { IdleWatch, type IdleState } from '../rdweb/idle'
+import { controlState } from '../rdweb/control-state'
 import ConsoleWorkspace from '../components/ConsoleWorkspace.vue'
 defineOptions({ name: 'ConsoleView' })
 const emit = defineEmits<{ focusModeChange: [value: boolean] }>()
@@ -35,6 +36,8 @@ const clipboardDialog = ref<HTMLDialogElement | null>(null)
 const clipboardText = ref<HTMLTextAreaElement | null>(null)
 const inputState = ref<InputState | null>(null)
 const inputFocused = ref(false)
+// 本次輸入作用域曾取得控制；用來把移焦到工具列顯示為「已暫停」而非初次等待。
+const hadControl = ref(false)
 const inputBusy = ref(false)
 const socketOpen = ref(false)
 const clipboardUi = ref<ClipboardUi>({ busy: false, receiving: false, fallback: 'none' })
@@ -89,7 +92,7 @@ let input: InputController | null = null
 let channel: InputChannel | null = null
 let domClipboard: ClipboardDialog | null = null
 let activeRevision = 0
-let clipboardDirection: 'none' | 'send' | 'copy' = 'none'
+const clipboardDirection = ref<'none' | 'send' | 'copy'>('none')
 let alive = true
 const now = interactionClock()
 // clipboard只需要已登入及獨立peer permission，不要求keyboard permission才能outbound。
@@ -100,6 +103,24 @@ const clipboardAvailable = computed(
     !!inputState.value?.clipboard &&
     !clipboardUi.value.busy,
 )
+// 本機鍵鼠去向提示：連線階段優先，再看有效權限與焦點；不從按鈕點擊推斷遠端已執行。
+const control = computed(() =>
+  controlState({
+    phase: phase.value,
+    retry: retryState.value,
+    socketOpen: socketOpen.value,
+    input: inputState.value,
+    focused: inputFocused.value,
+    hadControl: hadControl.value,
+  }),
+)
+// 剪貼簿方向與結果只取控制器公開的固定狀態；等待遠端複製另由既有提示呈現。
+const clipboardStatus = computed(() => {
+  const ui = clipboardUi.value
+  if (ui.receiving) return null
+  if (ui.busy) return clipboardDirection.value === 'copy' ? 'writing' : 'sending'
+  return ui.result ?? null
+})
 // 輸入scope可以在新operation重建，原controller永遠不能復活。
 function dropInput(): void {
   channel?.blur()
@@ -113,6 +134,7 @@ function dropInput(): void {
   }
   inputFocused.value = false
   inputBusy.value = false
+  hadControl.value = false
 }
 // view只公開固定分類，controller或lease的文字不得加入ref。
 function operationIssue(code: OperationCode): void {
@@ -122,7 +144,7 @@ function operationIssue(code: OperationCode): void {
 function clipboardChanged(ui: ClipboardUi): void {
   if (!alive) return
   clipboardUi.value = { ...ui }
-  if (!ui.busy) clipboardDirection = ui.fallback === 'none' ? 'none' : ui.fallback
+  if (!ui.busy) clipboardDirection.value = ui.fallback === 'none' ? 'none' : ui.fallback
   domClipboard?.update(ui)
 }
 // 每revision建立一份InputChannel／DOM scope，ACK與failure closure都綁原owner。
@@ -200,7 +222,8 @@ const host = new ConsoleHost(
     inputState: (state) => {
       if (!alive || state.revision !== activeRevision) return
       inputState.value = state
-      if (!state.clipboard || (!state.keyboard && clipboardDirection === 'copy')) clipboard.close()
+      if (!state.clipboard || (!state.keyboard && clipboardDirection.value === 'copy'))
+        clipboard.close()
       if (socketOpen.value && document.visibilityState !== 'hidden') {
         ensureInput(state.revision)
         input?.setState(state)
@@ -333,13 +356,13 @@ function sendCad(): void {
 function sendLocalClipboard(): void {
   issue.value = null
   void clipboard.sendLocal()
-  if (clipboardUi.value.busy) clipboardDirection = 'send'
+  if (clipboardUi.value.busy) clipboardDirection.value = 'send'
 }
 // 明確gesture先啟動Host短訂閱，再由操作者於遠端複製；不保證讀取既有文字。
 function copyRemoteClipboard(): void {
   issue.value = null
   void clipboard.copyRemote()
-  if (clipboardUi.value.busy) clipboardDirection = 'copy'
+  if (clipboardUi.value.busy) clipboardDirection.value = 'copy'
 }
 // DOM文字短讀進privatecontroller，不使用v-model／reactive string副本。
 function editClipboard(): void {
@@ -348,12 +371,12 @@ function editClipboard(): void {
 // 手動框不再次讀native clipboard，且保留原lease期限。
 function submitClipboard(): void {
   void clipboard.submit()
-  if (clipboardUi.value.busy) clipboardDirection = 'send'
+  if (clipboardUi.value.busy) clipboardDirection.value = 'send'
 }
 // 重試copy是新gesture，不重讀remote或延長原文字期限。
 function retryCopyClipboard(): void {
   void clipboard.copyFallback()
-  if (clipboardUi.value.busy) clipboardDirection = 'copy'
+  if (clipboardUi.value.busy) clipboardDirection.value = 'copy'
 }
 // 明確user close一併清DOM與lease，正常程序close由獨立handler避免重入。
 function closeClipboard(): void {
@@ -394,10 +417,12 @@ function changeQuality(): void {
   if (['low', 'balanced', 'high'].includes(quality.value)) host.setQuality(quality.value)
 }
 // 全螢幕拒绝是可恢復UI提示，不中断連線或回傳原生exception。
+// 對象是工具、狀態與畫面的共同容器，全螢幕時仍可操作工具與中斷連線。
 async function enterFullscreen(): Promise<void> {
   try {
-    if (!viewport.value?.requestFullscreen) throw new Error()
-    await viewport.value.requestFullscreen()
+    const stage = viewport.value?.closest<HTMLElement>('.console-stage')
+    if (!stage?.requestFullscreen) throw new Error()
+    await stage.requestFullscreen()
     fullscreenUnavailable.value = false
   } catch {
     fullscreenUnavailable.value = true
@@ -464,6 +489,7 @@ onMounted(() => {
     domClipboard?.tick()
     session.tick()
     inputFocused.value = input?.focused ?? false
+    if (inputFocused.value) hadControl.value = true
     inputBusy.value = channel?.inflight ?? false
     // 只有串流中才計算閒置；連線中或已結束時不倒數。
     if (phase.value !== 'streaming') idle.activity()
@@ -540,7 +566,8 @@ onBeforeUnmount(() => {
       <p v-if="phase === 'streaming'" data-testid="console-streaming" aria-hidden="true">
         {{ t('consoleUI.connected') }}
       </p>
-      <p v-if="stats" data-testid="console-stats">
+      <!-- FPS 每秒更新，明確關閉即時報讀；需要時由使用者自行瀏覽。 -->
+      <p v-if="stats" data-testid="console-stats" aria-live="off">
         {{ stats.codec.toUpperCase() }} · {{ stats.width }}×{{ stats.height }} ·
         {{ t('consoleUI.fps', { count: stats.fps }) }}
       </p>
@@ -567,14 +594,32 @@ onBeforeUnmount(() => {
           {{ t('consoleUI.idleContinue') }}
         </button>
       </div>
-      <p v-if="inputFocused" data-testid="console-input-active" role="status">
-        {{ t('consoleUI.inputActive') }}
+      <p
+        v-if="control && control !== 'reconnecting'"
+        class="console-control-state"
+        :data-control-state="control"
+        role="status"
+      >
+        <span v-if="control === 'active'" data-testid="console-input-active">{{
+          t('consoleUI.inputActive')
+        }}</span
+        ><span v-else data-testid="console-control-state">{{
+          t('consoleUI.control.' + control)
+        }}</span>
       </p>
       <p v-if="fullscreenUnavailable" role="status" data-testid="console-fullscreen-unavailable">
         {{ t('consoleUI.fullscreenUnavailable') }}
       </p>
       <p v-if="clipboardUi.receiving" role="status" data-testid="console-clipboard-waiting">
         {{ t('consoleUI.clipboardWaiting') }}
+      </p>
+      <p
+        v-if="clipboardStatus"
+        role="status"
+        data-testid="console-clipboard-status"
+        :data-clipboard-state="clipboardStatus"
+      >
+        {{ t('consoleUI.clipboardStatus.' + clipboardStatus) }}
       </p>
     </template>
     <template #toolbar>
@@ -631,9 +676,13 @@ onBeforeUnmount(() => {
             {{ t('consoleUI.fullscreen') }}
           </button>
         </div>
-        <div class="console-toolgroup" role="group" :aria-label="t('consoleUI.connectionControls')">
+        <div
+          v-if="inputState?.platform === 'windows'"
+          class="console-toolgroup"
+          role="group"
+          :aria-label="t('consoleUI.keyboardControls')"
+        >
           <button
-            v-if="inputState?.platform === 'windows'"
             type="button"
             data-testid="console-cad"
             :disabled="
@@ -647,6 +696,8 @@ onBeforeUnmount(() => {
           >
             {{ t('consoleUI.cad') }}
           </button>
+        </div>
+        <div class="console-toolgroup" role="group" :aria-label="t('consoleUI.connectionControls')">
           <label class="check-label"
             ><input
               type="checkbox"
@@ -655,11 +706,13 @@ onBeforeUnmount(() => {
               @change="changeReconnect"
             />{{ t('consoleUI.autoReconnect') }}</label
           >
-          <button type="button" class="danger" data-testid="console-end" @click="cancel">
-            {{ t('consoleUI.end') }}
-          </button>
         </div>
       </section>
+    </template>
+    <template #essential>
+      <button type="button" class="danger" data-testid="console-end" @click="cancel">
+        {{ t('consoleUI.end') }}
+      </button>
     </template>
     <section ref="viewport" class="console-viewport" data-testid="console-viewport">
       <canvas ref="canvas" data-testid="console-canvas"></canvas>

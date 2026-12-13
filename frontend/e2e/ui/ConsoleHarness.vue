@@ -21,6 +21,8 @@ const state = reactive({
   ended: false,
   fullscreenUnavailable: false,
 })
+// 公開閒置警告只驗版面遮蔽，不啟動真正的閒置計時或結束連線。
+const warning = ref(false)
 let controller: InputController | null = null
 let channel: InputChannel | null = null
 let observer: ResizeObserver | null = null
@@ -63,10 +65,10 @@ function end(): void {
   ticker = null
 }
 
-// 沿原fullscreen元素實測瀏覽器成功／拒絕，只用布林記錄而不回傳exception。
+// 與正式view相同對共同容器請求全螢幕，只用布林記錄成功／拒絕而不回傳exception。
 async function fullscreen(): Promise<void> {
   try {
-    await viewport.value!.requestFullscreen()
+    await viewport.value!.closest<HTMLElement>('.console-stage')!.requestFullscreen()
     state.fullscreenUnavailable = false
   } catch {
     state.fullscreenUnavailable = true
@@ -182,11 +184,22 @@ onBeforeUnmount(() => {
         <button type="button" data-testid="public-dialog-open" @click="openDialog">
           公開文字框
         </button>
-        <button type="button" data-testid="console-end" @click="end">結束</button>
+        <button type="button" data-testid="public-warning-toggle" @click="warning = !warning">
+          公開閒置警告
+        </button>
       </section>
     </template>
+    <template #essential>
+      <button type="button" data-testid="console-end" @click="end">結束</button>
+    </template>
     <template #status
-      ><output data-testid="public-input-state">{{ JSON.stringify(state) }}</output></template
+      ><output data-testid="public-input-state">{{ JSON.stringify(state) }}</output>
+      <div v-if="warning" class="notice" role="alertdialog" aria-label="公開閒置警告">
+        <p>公開閒置警告，非真連線。</p>
+        <button type="button" class="primary" data-testid="public-warning-continue">
+          繼續使用
+        </button>
+      </div></template
     >
     <section ref="viewport" class="console-viewport" data-testid="console-viewport">
       <canvas ref="canvas" width="320" height="240" data-testid="console-canvas"></canvas>
