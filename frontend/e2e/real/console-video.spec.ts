@@ -101,6 +101,11 @@ for (const transport of ['tcp', 'ws'] as const) {
       await expect(consolePage.getByTestId('console-input-active')).toBeVisible()
       await consolePage.getByTestId('console-zoom').focus()
       await expect(consolePage.getByTestId('console-input-active')).toHaveCount(0)
+      // 曾控制後移焦到本機工具顯示已暫停，不自動恢復控制。
+      await expect(consolePage.locator('[data-control-state]')).toHaveAttribute(
+        'data-control-state',
+        'paused',
+      )
       // 只在test端模擬browser拒絕native read，auth／WS／crypto沿正式API。
       await consolePage.evaluate(() => {
         navigator.clipboard.readText = async () => {
@@ -200,6 +205,18 @@ for (const transport of ['tcp', 'ws'] as const) {
       expect(resources.workerAssets >= 3 && resources.opened >= 3 && resources.sockets >= 3).toBe(
         true,
       )
+      // FPS 持續更新但不在任何即時報讀區內，避免每秒報讀。
+      expect(
+        await consolePage
+          .getByTestId('console-stats')
+          .evaluate(
+            (node) =>
+              node.getAttribute('aria-live') === 'off' &&
+              !node.parentElement?.closest(
+                '[role=status],[role=alert],[role=log],[aria-live]:not([aria-live=off])',
+              ),
+          ),
+      ).toBe(true)
       const codec = await consolePage.getByTestId('console-stats').textContent()
       expect(/^(VP8|VP9|AV1|H264)/.test(codec ?? '')).toBe(true)
       console.log(

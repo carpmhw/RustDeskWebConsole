@@ -88,6 +88,9 @@ test('all non-streaming pages adapt to both locales themes and four widths', asy
               await checkLayout(page, theme)
               layouts++
               await expect(page.locator('.app-header')).not.toBeVisible()
+              // 專注模式的浮動工具列收合時仍保留展開與中斷入口。
+              await expect(page.getByTestId('console-toolbar-toggle')).toBeVisible()
+              await expect(page.getByTestId('console-end')).toBeVisible()
               await page.getByTestId('console-focus-mode').click()
               await expect(page.locator('.app-header')).toBeVisible()
             }

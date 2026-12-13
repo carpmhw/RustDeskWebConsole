@@ -248,6 +248,11 @@ if (platforms.includes('linux')) {
         await clickRemote(consolePage, fixture.observer!.x + 120, fixture.observer!.y + 120)
         await consolePage.keyboard.press('F8')
         await expect(consolePage.getByTestId('console-input-active')).toHaveCount(0)
+        // 權限不足明示僅供檢視，不顯示控制中或等待控制。
+        await expect(consolePage.locator('[data-control-state]')).toHaveAttribute(
+          'data-control-state',
+          'view_only',
+        )
         expect(publicEventCounts()).toEqual(before)
         await consolePage.getByTestId('console-end').click()
         await consolePage.close()
@@ -267,8 +272,12 @@ for (const transport of platforms.includes('linux') ? (['tcp', 'ws'] as const) :
       const consolePage = await openOfficialConsole(page, fixture)
       await waitForInputVideo(consolePage, fixture)
       const before = publicEventCounts()
+      // 尚未點畫面前是等待控制；點擊後才是控制中。
+      const control = consolePage.locator('[data-control-state]')
+      await expect(control).toHaveAttribute('data-control-state', 'waiting')
       await clickRemote(consolePage, fixture.observer!.x + 120, fixture.observer!.y + 120)
       await expect(consolePage.getByTestId('console-input-active')).toBeVisible()
+      await expect(control).toHaveAttribute('data-control-state', 'active')
       await consolePage.keyboard.press('F8')
       await expect
         .poll(
@@ -283,6 +292,12 @@ for (const transport of platforms.includes('linux') ? (['tcp', 'ws'] as const) :
           { timeout: 10000 },
         )
         .toEqual({ keyPress: 1, keyRelease: 1, mousePress: 1 })
+      // 移焦到本機工具即暫停並釋放，工具上的按鍵不送往遠端。
+      const paused = publicEventCounts()
+      await consolePage.getByTestId('console-zoom').focus()
+      await expect(control).toHaveAttribute('data-control-state', 'paused')
+      await consolePage.keyboard.press('F8')
+      expect(publicEventCounts().keyPress).toBe(paused.keyPress)
       await consolePage.getByTestId('console-end').click()
       await consolePage.close()
     } finally {
@@ -464,6 +479,15 @@ for (const transport of platforms.includes('linux') ? (['tcp', 'ws'] as const) :
       await consolePage.keyboard.press('Control+c')
       await assertPublicClipboard(consolePage, sample, 'Public local sentinel', 'remote_input')
       await expect(consolePage.getByTestId('console-clipboard-waiting')).toHaveCount(0)
+      // 本機寫入完成才標示遠端→本機成功，提示只含固定文案，不含剪貼簿內容。
+      const clipboardStatus = consolePage.getByTestId('console-clipboard-status')
+      await expect(clipboardStatus).toHaveAttribute('data-clipboard-state', 'copied')
+      expect(
+        await clipboardStatus.evaluate(
+          /* 只回布林，不把內容帶到report。 */ (node, value) => !node.textContent?.includes(value),
+          sample,
+        ),
+      ).toBe(true)
       await consolePage.evaluate(
         /* 本機公開文字僅於顯式send動作交給原Main port。 */ (publicSample) =>
           navigator.clipboard.writeText(publicSample),
@@ -472,6 +496,14 @@ for (const transport of platforms.includes('linux') ? (['tcp', 'ws'] as const) :
       await consolePage.getByTestId('console-clipboard-send').click()
       await expect(consolePage.getByTestId('console-clipboard-send')).toBeEnabled()
       await expect(consolePage.getByTestId('console-operation-error')).toHaveCount(0)
+      // 送出只標示已交給遠端剪貼簿，不宣稱已貼上，也不含送出內容。
+      await expect(clipboardStatus).toHaveAttribute('data-clipboard-state', 'sent')
+      expect(
+        await clipboardStatus.evaluate(
+          /* 只回布林，不把內容帶到report。 */ (node, value) => !node.textContent?.includes(value),
+          outboundSample,
+        ),
+      ).toBe(true)
       await clickRemote(consolePage, fixture.editor.x + 80, fixture.editor.y + 30)
       await consolePage.keyboard.press('Control+a')
       await consolePage.keyboard.press('Control+w')
@@ -537,6 +569,8 @@ for (const transport of platforms.includes('linux') ? (['tcp', 'ws'] as const) :
         { timeout: 7000 },
       )
       await expect(consolePage.getByTestId('console-clipboard-waiting')).toHaveCount(0)
+      // 逾時不得顯示成功，也不自動重送或改寫本機剪貼簿。
+      await expect(consolePage.getByTestId('console-clipboard-status')).toHaveCount(0)
       expect(await clipboardMatches(consolePage, 'Public local sentinel')).toBe(true)
       await expect(consolePage.getByTestId('console-streaming')).toBeVisible()
       expect(await clockChanges(consolePage)).toBe(true)
