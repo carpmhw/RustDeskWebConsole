@@ -394,9 +394,47 @@ p {
   color: var(--ink);
   font-weight: 600;
 }
+/* 系統管理觸發鈕外觀同導覽連結；目前頁面屬於管理區時沿用選中樣式。 */
+.app-nav .admin-menu-trigger {
+  min-height: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.app-nav .admin-menu-trigger.is-current {
+  background: var(--subtle);
+  color: var(--ink);
+  font-weight: 600;
+}
+/* 系統管理選單是 auto popover；位置由開啟時的觸發鈕計算。 */
+.admin-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 180px; /* px-allow: 選單最小寬度 */
+  padding: var(--space-1);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.admin-menu:popover-open {
+  display: grid;
+  gap: var(--space-half);
+}
+.app-nav .admin-menu a {
+  display: block;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-sm);
+}
 /* 強制色彩模式會移除背景，改以系統色外框保留目前頁面指示。 */
 @media (forced-colors: active) {
-  .app-nav a[aria-current='page'] {
+  .app-nav a[aria-current='page'],
+  .app-nav .admin-menu-trigger.is-current {
     outline: 2px solid LinkText;
   }
 }
@@ -1102,6 +1140,204 @@ textarea {
     min-width: 640px;
   }
 }
+/* 目標清單：篩選按鈕列只在窄版出現；寬版篩選永遠展開。 */
+.filter-toggle-row {
+  display: none;
+}
+.target-filters > .button-row {
+  margin: 0;
+}
+.target-filters > .field-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.target-filters .text-button {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.batch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+.list-status:empty {
+  display: none;
+}
+.list-status {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+  color: var(--muted);
+}
+/* 列與清單選單是 auto popover：top layer 不受表格捲動裁切，位置由開啟時的觸發鈕計算。 */
+.target-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 180px; /* px-allow: 選單最小寬度 */
+  max-height: calc(100dvh - 16px); /* px-allow: 上下各 8px 視窗留白 */
+  overflow: auto;
+  padding: var(--space-1);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.target-menu:popover-open {
+  display: grid;
+  gap: var(--space-half);
+}
+.target-menu > button,
+.target-menu > .file-button {
+  justify-content: flex-start;
+  width: 100%;
+  border-color: transparent;
+}
+.target-table .target-more {
+  display: none;
+}
+.target-table .empty-row button {
+  margin-inline-start: var(--space-2);
+}
+.target-detail-list {
+  display: grid;
+  gap: var(--space-half);
+  margin: var(--space-1) 0 0;
+}
+.target-detail-list > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+}
+.target-detail-list dt {
+  color: var(--muted);
+}
+.target-detail-list dt::after {
+  content: '：';
+}
+.target-detail-list dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* 窄版改為精簡列表：每列顯示名稱、ID、群組與連線，次要欄位收進詳細資料，主要觸控區至少 44px。 */
+@media (max-width: 640px) {
+  .filter-toggle-row {
+    display: flex;
+    padding: var(--space-3) var(--space-3) var(--space-2);
+  }
+  .target-filters:not(.is-open) {
+    display: none;
+  }
+  .filter-toggle,
+  .list-menu-trigger,
+  .batch-bar button,
+  .target-menu > button,
+  .target-menu > .file-button,
+  .target-table .row-actions :is(a, button),
+  .target-table .empty-row button,
+  .target-table summary,
+  .pagination button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .batch-bar {
+    margin-inline-start: 0;
+  }
+  .list-status {
+    padding: 0 var(--space-3) var(--space-2);
+  }
+  .target-table {
+    min-width: 0;
+  }
+  .target-table,
+  .target-table tbody {
+    display: block;
+  }
+  .target-table thead {
+    display: none;
+  }
+  .target-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name actions'
+      'id actions'
+      'group actions'
+      'more more';
+    gap: 0 var(--space-2);
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--soft-line);
+  }
+  .target-table.has-select tbody tr {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'select name actions'
+      'select id actions'
+      'select group actions'
+      '. more more';
+  }
+  .target-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .target-table tbody :is(td, th) {
+    display: block;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .target-table tbody th {
+    position: static;
+    grid-area: name;
+  }
+  .target-table .target-select {
+    grid-area: select;
+  }
+  .target-table .target-id {
+    grid-area: id;
+  }
+  .target-table .target-group {
+    grid-area: group;
+  }
+  .target-table .target-id::before,
+  .target-table .target-group::before {
+    content: attr(data-label) '：';
+    color: var(--muted);
+  }
+  .target-table .target-secondary {
+    display: none;
+  }
+  .target-table .target-more {
+    display: block;
+    grid-area: more;
+  }
+  .target-table summary {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+  }
+  .target-table .target-actions {
+    grid-area: actions;
+    align-self: center;
+  }
+  .target-table .row-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .target-table tbody tr.target-state-row {
+    display: block;
+  }
+  .target-check {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .console-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1164,16 +1400,83 @@ textarea {
 }
 .console-workspace-panel {
   display: grid;
-  grid-template-rows: auto auto minmax(160px, 1fr);
+  grid-template-rows: minmax(160px, 1fr);
   min-height: 0;
   min-width: 0;
 }
+/* 工具、狀態與畫面的共同容器，也是全螢幕對象；一般模式依序排列三列。 */
+.console-stage {
+  display: grid;
+  grid-template-rows: auto auto minmax(160px, 1fr);
+  min-height: 0;
+  min-width: 0;
+  background: var(--surface);
+  border-radius: inherit;
+}
+.console-stage:fullscreen {
+  border-radius: 0;
+}
 .console-workspace-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   padding: var(--space-1) var(--space-3);
   background: var(--raised);
   border-radius: var(--panel-radius) var(--panel-radius) 0 0;
   border-bottom: 1px solid var(--soft-line);
   min-width: 0;
+}
+.console-toolbar-tools {
+  flex: 1;
+  min-width: 0;
+}
+.console-toolbar-handle,
+.console-toolbar-essential {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.console-toolbar-essential {
+  margin-inline-start: auto;
+}
+.console-toolbar-handle button,
+.console-toolbar-essential button {
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-2);
+}
+/* 專注或全螢幕：狀態留在畫面上方獨立一列（閒置警告不被覆蓋），工具列浮在畫面頂端。 */
+.console-stage--floating {
+  grid-template-rows: auto minmax(160px, 1fr);
+}
+.console-stage--floating > .console-workspace-status {
+  grid-row: 1;
+}
+.console-stage--floating > .console-workspace-surface,
+.console-stage--floating > .console-workspace-toolbar,
+.console-stage--floating > .console-toolbar-reveal {
+  grid-row: 2;
+  grid-column: 1;
+}
+.console-stage--floating > .console-workspace-toolbar {
+  z-index: 3;
+  align-self: start;
+  /* 靠起始側固定，收合前後展開鈕位置不變，指標不會因版面位移而誤觸懸停。 */
+  justify-self: start;
+  margin-inline-start: var(--space-1);
+  max-width: calc(100% - 16px); /* px-allow: 左右各 8px 留白 */
+  max-height: calc(100% - 16px); /* px-allow: 上下各 8px 留白，工具過長時捲動 */
+  margin-top: var(--space-1);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+  box-shadow: 0 4px 16px #0006;
+}
+/* 頂端感應條讓滑鼠移到畫面上緣即可展開；位於工具列之下，不攔截畫面其他區域。 */
+.console-stage--floating > .console-toolbar-reveal {
+  z-index: 2;
+  align-self: start;
+  height: var(--space-1);
 }
 .console-workspace .console-toolbar {
   margin: 0;
@@ -1230,6 +1533,23 @@ textarea {
 }
 .console-workspace-status .error-message {
   flex-basis: 100%;
+}
+/* 鍵鼠去向提示以起始側色條與顏色區分，深淺主題沿用語意色票。 */
+.console-control-state {
+  padding-inline-start: var(--space-1);
+  border-inline-start: 3px solid var(--line);
+  font-weight: 600;
+}
+.console-control-state[data-control-state='active'] {
+  border-color: var(--success);
+  color: var(--success);
+}
+.console-control-state[data-control-state='paused'] {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+.console-control-state[data-control-state='view_only'] {
+  color: var(--muted);
 }
 .console-workspace-surface {
   display: grid;
@@ -1302,4 +1622,62 @@ textarea {
 }
 .console-toolbar input[type='checkbox'] {
   width: auto;
+}
+/* 總覽個人工作區：摘要數字、收藏與最近清單。 */
+.quick-search label {
+  font-weight: 600;
+}
+.workspace-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  border-top: 1px solid var(--soft-line);
+}
+.workspace-summary dt {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.workspace-summary dd {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.workspace-summary dd small {
+  display: block;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.workspace-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workspace-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+  border-top: 1px solid var(--soft-line);
+  min-width: 0;
+}
+.workspace-list li:first-child {
+  border-top: 0;
+}
+.workspace-list li > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-list small {
+  display: block;
+}
+kbd {
+  padding: 0 var(--space-half);
+  border: 1px solid var(--line);
+  border-radius: var(--space-half);
+  font: inherit;
+  font-size: var(--fs-xs);
 }

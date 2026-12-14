@@ -110,9 +110,17 @@ for (const role of ['admin', 'operator', 'viewer'] as const) {
       await loginUi(page, fixture.user.username)
       const nav = page.locator('.app-nav')
       await expect(nav.getByRole('link', { name: '目標主機', exact: true })).toBeVisible()
-      await expect(nav.getByRole('link', { name: 'RustDesk 伺服器', exact: true })).toHaveCount(
-        role === 'admin' ? 1 : 0,
-      )
+      // 管理頁集中在系統管理選單，只有管理員看得到；展開後四個原有路由皆可用。
+      const adminMenu = nav.getByRole('button', { name: '系統管理', exact: true })
+      await expect(adminMenu).toHaveCount(role === 'admin' ? 1 : 0)
+      if (role === 'admin') {
+        await adminMenu.click()
+        for (const label of ['RustDesk 伺服器', '使用者', '稽核', '連線'])
+          await expect(
+            page.locator('#admin-menu').getByRole('link', { name: label, exact: true }),
+          ).toBeVisible()
+        await page.keyboard.press('Escape')
+      }
       await expect(page.locator('.header-actions [data-theme-choice]')).toHaveCount(0)
       await nav.getByRole('link', { name: '顯示偏好', exact: true }).click()
       await expect(page.locator('main .display-preferences')).toBeVisible()
@@ -247,8 +255,13 @@ test('long management rows keep actions reachable', async ({ page }) => {
         false,
       )
       await expect(page.locator('.table-scroll')).toHaveCSS('overflow-x', 'auto')
-      await row.getByRole('button', { name: '刪除', exact: true }).scrollIntoViewIfNeeded()
+      // 管理操作收在列選單：觸發鈕可捲入視窗，展開後刪除項目位於top layer且在視窗內。
+      const menu = row.getByRole('button', { name: `「${longTargetName}」的更多操作`, exact: true })
+      await menu.scrollIntoViewIfNeeded()
+      await expect(menu).toBeInViewport()
+      await menu.click()
       await expect(row.getByRole('button', { name: '刪除', exact: true })).toBeInViewport()
+      await page.keyboard.press('Escape')
     }
     await page.goto(base + '/preferences')
     await page.getByLabel('語言').selectOption('en')
@@ -266,8 +279,8 @@ test('long management rows keep actions reachable', async ({ page }) => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(
       false,
     )
-    await row.getByRole('link', { name: 'Connect', exact: true }).scrollIntoViewIfNeeded()
-    await expect(row.getByRole('link', { name: 'Connect', exact: true })).toBeInViewport()
+    await row.getByRole('link', { name: /^Connect to “/ }).scrollIntoViewIfNeeded()
+    await expect(row.getByRole('link', { name: /^Connect to “/ })).toBeInViewport()
     await page.goto(base + '/servers')
     const saved = page.locator('tbody tr').filter({ hasText: 'public-development-server-' })
     await expect(saved.locator('.status-pill--neutral')).toHaveText('Enabled')
@@ -288,8 +301,15 @@ for (const role of ['admin', 'operator', 'viewer'] as const) {
       const row = page.locator('tbody tr').filter({ hasText: longTargetName })
       await expect(row).toHaveCount(1)
       const allowed = role !== 'viewer'
-      const connect = row.getByRole('link', { name: '連線', exact: true })
+      const connect = row.getByRole('link', {
+        name: `連線到「${longTargetName}」（在新分頁開啟）`,
+        exact: true,
+      })
       await expect(connect).toHaveCount(allowed ? 1 : 0)
+      // 次要操作只在列選單內；viewer沒有任何獲准項目時不呈現選單。
+      const menu = row.getByRole('button', { name: `「${longTargetName}」的更多操作`, exact: true })
+      await expect(menu).toHaveCount(allowed ? 1 : 0)
+      if (allowed) await menu.click()
       await expect(row.getByRole('button', { name: '顯示密碼', exact: true })).toHaveCount(
         allowed ? 1 : 0,
       )
@@ -304,7 +324,7 @@ for (const role of ['admin', 'operator', 'viewer'] as const) {
         await expect(connect).toHaveAttribute('rel', 'noopener noreferrer')
         expect(new URL((await connect.getAttribute('href')) ?? '', page.url()).search).toBe('')
         await expect(remove).toHaveClass(/danger/)
-        await expect(page.getByRole('button', { name: '刪除所選', exact: true })).toBeDisabled()
+        await expect(page.getByRole('button', { name: '刪除所選', exact: true })).toHaveCount(0)
       }
     } finally {
       await fixture.context.dispose()
@@ -340,6 +360,8 @@ test('console chrome restores navigation without a remote attempt', async ({ pag
     const path = new URL(route.request().url()).pathname
     if (
       path.includes('/api/v1/auth/') ||
+      // 登入後落在總覽會讀取本人工作區摘要；唯讀且不建立遠端連線。
+      (path.endsWith('/api/v1/me/workspace') && route.request().method() === 'GET') ||
       path.endsWith('/api/v1/health') ||
       path.endsWith('/api/v1/targets') ||
       path.endsWith('/api/v1/servers/available')
@@ -401,6 +423,8 @@ test('console surface fills 1920x1080 and focus mode hides the footer', async ({
     const path = new URL(route.request().url()).pathname
     if (
       path.includes('/api/v1/auth/') ||
+      // 登入後落在總覽會讀取本人工作區摘要；唯讀且不建立遠端連線。
+      (path.endsWith('/api/v1/me/workspace') && route.request().method() === 'GET') ||
       path.endsWith('/api/v1/health') ||
       path.endsWith('/api/v1/targets') ||
       path.endsWith('/api/v1/servers/available')
@@ -442,6 +466,42 @@ test('console surface fills 1920x1080 and focus mode hides the footer', async ({
       .toBeGreaterThanOrEqual(normal + 150)
     expect(attempts).toBe(0)
     expect(workers).toBe(0)
+  } finally {
+    await fixture.context.dispose()
+  }
+})
+
+// 窄版管理員以鍵盤展開導覽與系統管理：Escape 回焦觸發鈕，切頁後選單收合並標示目前所在區塊。
+test('administration menu is keyboard operable on narrow screens', async ({ page }) => {
+  const fixture = await createFixture('admin')
+  try {
+    await page.setViewportSize({ width: 375, height: 800 })
+    await loginUi(page, fixture.user.username)
+    await page.getByTestId('navigation-toggle').click()
+    const trigger = page.getByRole('button', { name: '系統管理', exact: true })
+    const menu = page.locator('#admin-menu')
+    await trigger.focus()
+    await page.keyboard.press('Enter')
+    await expect(menu).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(menu.getByRole('link', { name: 'RustDesk 伺服器', exact: true })).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu).toBeHidden()
+    await expect(trigger).toBeFocused()
+    await page.keyboard.press('Enter')
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await expect(menu.getByRole('link', { name: '使用者', exact: true })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveURL(origin + base + '/users')
+    await expect(menu).toBeHidden()
+    // 窄版切頁後導覽收合；重新展開時系統管理鈕標示目前位於管理區。
+    await expect(trigger).toBeHidden()
+    await page.getByTestId('navigation-toggle').click()
+    await expect(trigger).toHaveClass(/is-current/)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(
+      false,
+    )
   } finally {
     await fixture.context.dispose()
   }

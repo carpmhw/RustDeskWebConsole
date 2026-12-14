@@ -126,9 +126,37 @@ test('TOTP and recovery code lifecycle uses real authentication', async ({ page 
         .locator('#mfa-code')
         .evaluate((input) => input instanceof HTMLInputElement && input.value.length === 0),
     ).toBe(true)
+    // 失敗後改選驗證碼：上一種方法的錯誤消失、輸入欄已清空並取得焦點；再切回備援碼亦同。
+    await page.getByRole('button', { name: '驗證碼', exact: true }).click()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    await expect(page.getByLabel('驗證碼', { exact: true })).toBeFocused()
+    await page.getByLabel('驗證碼', { exact: true }).fill('123')
+    await page.getByRole('button', { name: '備援碼', exact: true }).click()
+    await expect(page.getByLabel('備援碼', { exact: true })).toBeFocused()
+    expect(
+      await page
+        .locator('#mfa-code')
+        .evaluate((input) => input instanceof HTMLInputElement && input.value.length === 0),
+    ).toBe(true)
+    // 送出期間不能切換方法或重複送出；以閘門暫留驗證請求，放行後才完成登入。
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    // 只暫留這一次第二步驗證，請求內容照原樣送出。
+    await page.route(
+      (url) => url.pathname.endsWith('/api/v1/auth/mfa/verify'),
+      async (route) => {
+        await gate
+        await route.continue()
+      },
+      { times: 1 },
+    )
     // 同一失敗後的新challenge仍可用未使用備援碼，不多做帳密登入。
     await fillPrivate(page.getByLabel('備援碼', { exact: true }), result.codes[1]!)
     await page.getByRole('button', { name: '驗證並登入', exact: true }).click()
+    await expect(page.getByRole('button', { name: '驗證碼', exact: true })).toBeDisabled()
+    await expect(page.getByRole('button', { name: '備援碼', exact: true })).toBeDisabled()
+    await expect(page.locator('button[type=submit]')).toBeDisabled()
+    release()
     await expect(page).toHaveURL(origin + base + '/')
     await page.goto(base + '/security')
     await page.getByRole('button', { name: '重新產生備援碼', exact: true }).click()

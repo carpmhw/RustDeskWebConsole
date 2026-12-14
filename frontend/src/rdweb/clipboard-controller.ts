@@ -40,7 +40,13 @@ export class ClipboardController {
     this.leaseDeadline = deadline
     this.controller = new AbortController()
     this.deadline = this.now() + L.clipboardMs
-    this.publish({ busy: true, receiving: false, fallback: 'none', code: undefined })
+    this.publish({
+      busy: true,
+      receiving: false,
+      fallback: 'none',
+      code: undefined,
+      result: undefined,
+    })
     this.arm()
     return { epoch: this.epoch, signal: this.controller.signal }
   }
@@ -166,7 +172,7 @@ export class ClipboardController {
       bytes = utf8(value, L.clipboard, 'clipboard_too_large')
       value = ''
       await this.wait(this.bridge.push(bytes, op.signal), op.signal)
-      this.done(op, { fallback: 'none', code: undefined })
+      this.done(op, { fallback: 'none', code: undefined, result: 'sent' })
     } catch (error) {
       this.done(op, { code: clipboardError(error) })
     } finally {
@@ -203,7 +209,7 @@ export class ClipboardController {
         this.lease = ''
         this.leaseDeadline = 0
       }
-      this.done(op, { fallback: 'none', code: undefined })
+      this.done(op, { fallback: 'none', code: undefined, result: 'copied' })
     } catch (error) {
       this.done(op, { code: clipboardError(error) })
     } finally {
@@ -250,7 +256,7 @@ export class ClipboardController {
         this.lease = ''
         this.leaseDeadline = 0
       }
-      this.done(op, { fallback: 'none', code: undefined })
+      this.done(op, { fallback: 'none', code: undefined, result: 'sent' })
     } catch (error) {
       if (op.epoch === this.epoch && this.now() < this.leaseDeadline)
         this.done(op, { fallback: 'send', code: clipboardError(error) })
@@ -274,7 +280,7 @@ export class ClipboardController {
         this.lease = ''
         this.leaseDeadline = 0
       }
-      this.done(op, { fallback: 'none', code: undefined })
+      this.done(op, { fallback: 'none', code: undefined, result: 'copied' })
     } catch (error) {
       this.fallback(op, 'copy', clipboardError(error))
     }
@@ -324,7 +330,13 @@ export class ClipboardController {
     } catch {
       /* 不因失效 transport 保留文字或 timer。 */
     }
-    this.publish({ busy: false, receiving: false, fallback: 'none', code: undefined })
+    this.publish({
+      busy: false,
+      receiving: false,
+      fallback: 'none',
+      code: undefined,
+      result: undefined,
+    })
   }
   // 只短讀目前未過期的私有文字，不加入公開 state／storage。
   text(): string {

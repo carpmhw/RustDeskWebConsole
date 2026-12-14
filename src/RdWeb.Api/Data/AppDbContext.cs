@@ -15,6 +15,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     public DbSet<EncryptedSecret> EncryptedSecrets => Set<EncryptedSecret>();
     public DbSet<Target> Targets => Set<Target>();
     public DbSet<TargetPermission> TargetPermissions => Set<TargetPermission>();
+    public DbSet<FavoriteTarget> FavoriteTargets => Set<FavoriteTarget>();
+    public DbSet<RecentTarget> RecentTargets => Set<RecentTarget>();
 
     // 定義正式 schema 的約束、索引與 UTC 型別，與 M0 表格保持分離。
     protected override void OnModelCreating(ModelBuilder model)
@@ -93,6 +95,18 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
         permissions.HasOne<User>().WithMany().HasForeignKey(permission => permission.UserId).OnDelete(DeleteBehavior.Cascade);
         permissions.HasIndex(permission => new { permission.TargetId, permission.UserId }).IsUnique();
         permissions.HasIndex(permission => new { permission.TargetId, permission.Role }).IsUnique();
+        // 個人工作區兩表以 (使用者, 目標) 唯一，使用者或目標刪除時一併清除，分表讓清除最近不影響收藏。
+        var favorites = model.Entity<FavoriteTarget>();
+        favorites.ToTable("favorite_targets");
+        favorites.HasOne<User>().WithMany().HasForeignKey(favorite => favorite.UserId).OnDelete(DeleteBehavior.Cascade);
+        favorites.HasOne<Target>().WithMany().HasForeignKey(favorite => favorite.TargetId).OnDelete(DeleteBehavior.Cascade);
+        favorites.HasIndex(favorite => new { favorite.UserId, favorite.TargetId }).IsUnique();
+        var recents = model.Entity<RecentTarget>();
+        recents.ToTable("recent_targets");
+        recents.HasOne<User>().WithMany().HasForeignKey(recent => recent.UserId).OnDelete(DeleteBehavior.Cascade);
+        recents.HasOne<Target>().WithMany().HasForeignKey(recent => recent.TargetId).OnDelete(DeleteBehavior.Cascade);
+        recents.HasIndex(recent => new { recent.UserId, recent.TargetId }).IsUnique();
+        recents.HasIndex(recent => new { recent.UserId, recent.ConnectedAt });
         var utc = new ValueConverter<DateTime, DateTime>(value => value, value => DateTime.SpecifyKind(value, DateTimeKind.Utc));
         foreach (var entity in model.Model.GetEntityTypes())
         {

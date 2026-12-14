@@ -305,7 +305,7 @@ test('deployed console logs in with TOTP, survives deep refresh and opens a real
       ),
     ).toBe(true)
     const popup = context.waitForEvent('page')
-    await row.getByRole('link', { name: '連線', exact: true }).click()
+    await row.getByRole('link', { name: /^連線到「/ }).click()
     const consolePage = await popup
     await expect(consolePage.getByTestId('console-verified')).toBeVisible({ timeout: 45000 })
     await waitForClock(consolePage)
@@ -521,7 +521,7 @@ test('two-container backup restores into the single container', async ({ page, c
     await expect(row).toHaveCount(1)
     // 登入輔助需解密搬移來的目標密碼，畫面驗證成功即代表 vault_key 與資料一致。
     const popup = context.waitForEvent('page')
-    await row.getByRole('link', { name: '連線', exact: true }).click()
+    await row.getByRole('link', { name: /^連線到「/ }).click()
     const consolePage = await popup
     await expect(consolePage.getByTestId('console-verified')).toBeVisible({ timeout: 45000 })
     await consolePage.getByTestId('console-end').click()

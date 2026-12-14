@@ -146,6 +146,8 @@ export interface ClipboardUi {
   receiving: boolean
   fallback: 'none' | 'send' | 'copy'
   code?: OperationCode
+  // 最近一次成功的方向：sent 只代表已交給遠端剪貼簿，不代表遠端已貼上；copied 代表本機寫入完成。
+  result?: 'sent' | 'copied'
 }
 export interface InteractionHostHooks {
   // 輸入 ACK 僅表示 Worker 提交，不代表遠端執行。

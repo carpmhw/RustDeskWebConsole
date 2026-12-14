@@ -225,13 +225,14 @@ it('sends one strict owned payload and publishes only safe UI', async () => {
   await f.c.sendLocal()
   expect(f.bridge.push).toHaveBeenCalledOnce()
   expect(f.owned[0]?.every(/* 應用暫存全部清零。 */ (b) => b === 0)).toBe(true)
-  expect(f.values.at(-1)).toMatchObject({ busy: false, fallback: 'none' })
+  expect(f.values.at(-1)).toMatchObject({ busy: false, fallback: 'none', result: 'sent' })
   expect(
     f.values.every(
       /* 安全摘要只含固定primitive，不可夾帶文字。 */ (v) =>
         Object.keys(v).every(
-          /* 固定欄位白名單。 */ (k) => ['busy', 'receiving', 'fallback', 'code'].includes(k),
-        ),
+          /* 固定欄位白名單。 */ (k) =>
+            ['busy', 'receiving', 'fallback', 'code', 'result'].includes(k),
+        ) && [undefined, 'sent', 'copied'].includes(v.result),
     ),
   ).toBe(true)
   expect(f.c.text()).toBe('')
@@ -452,4 +453,53 @@ it('checks elapsed deadlines for late native rejection as well as resolution', a
   expect(f.bridge.push).not.toHaveBeenCalled()
   f.c.dispose()
   expect(vi.getTimerCount()).toBe(0)
+})
+
+// 成功結果只在真正完成時出現：送出只標 sent（不代表遠端已貼上），本機寫入完成才標 copied。
+it('reports success only after the matching operation completes', async () => {
+  const f = fixture(),
+    native = pending<void>()
+  f.port.writeText.mockReturnValueOnce(native.promise)
+  const running = f.c.copyRemote()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(f.values.at(-1)).toMatchObject({ busy: true, receiving: false })
+  expect(f.values.at(-1)?.result).toBeUndefined()
+  native.resolve()
+  await running
+  expect(f.values.at(-1)).toMatchObject({ busy: false, result: 'copied' })
+  // 新操作開始即清除上一筆成功，失敗時不殘留舊成功提示。
+  f.port.readText.mockResolvedValueOnce('')
+  await f.c.sendLocal()
+  expect(f.values.at(-1)).toMatchObject({ busy: false, code: 'clipboard_empty' })
+  expect(f.values.at(-1)?.result).toBeUndefined()
+  await f.c.sendLocal()
+  expect(f.values.at(-1)).toMatchObject({ busy: false, result: 'sent' })
+  f.c.close()
+  expect(f.values.at(-1)?.result).toBeUndefined()
+  f.c.dispose()
+})
+// 本機寫入被拒改走手動框，不得標示成功；手動重試寫入成功後才標 copied。
+it('does not report copied when the native write is rejected', async () => {
+  const f = fixture()
+  f.port.writeText.mockRejectedValueOnce(new Error('denied'))
+  await f.c.copyRemote()
+  expect(f.values.at(-1)).toMatchObject({ fallback: 'copy', code: 'clipboard_permission_denied' })
+  expect(f.values.at(-1)?.result).toBeUndefined()
+  await f.c.copyFallback()
+  expect(f.values.at(-1)).toMatchObject({ fallback: 'none', result: 'copied' })
+  f.c.dispose()
+})
+// 逾時取消訂閱且不標成功，也不自動重送。
+it('does not report success or resend after a timeout', async () => {
+  const f = fixture(),
+    remote = pending<Uint8Array>()
+  f.bridge.pull.mockReturnValueOnce(remote.promise)
+  const running = f.c.copyRemote()
+  await vi.advanceTimersByTimeAsync(6000)
+  await running
+  expect(f.values.at(-1)).toMatchObject({ busy: false, code: 'clipboard_timeout' })
+  expect(f.values.at(-1)?.result).toBeUndefined()
+  expect(f.bridge.pull).toHaveBeenCalledOnce()
+  expect(f.port.writeText).not.toHaveBeenCalled()
+  f.c.dispose()
 })

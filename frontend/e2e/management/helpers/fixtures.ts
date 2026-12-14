@@ -227,3 +227,9 @@ export async function enrollUi(page: Page): Promise<{ secret: string; codes: str
   expect(codes.length).toBe(10)
   return { secret, codes }
 }
+
+// 管理員專用頁面收在「系統管理」選單，先展開再點目標連結，不直接改網址繞過導覽。
+export async function openAdminPage(page: Page, name: string): Promise<void> {
+  await page.getByTestId('admin-menu-trigger').click()
+  await page.locator('#admin-menu').getByRole('link', { name, exact: true }).click()
+}

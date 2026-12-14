@@ -13,8 +13,14 @@ import {
 // 每案例使用獨立測試stack，reauth配額維持正式設定。
 test.beforeEach(() => resetStack())
 
+// 列管理操作收在具名選單，先展開才可操作顯示密碼與目標權限。
+async function openLifecycleMenu(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '「lifecycle-fixture」的更多操作', exact: true }).click()
+}
+
 // 真正API顯示成功後只檢查布林，沒有密碼assert值／snapshot。
 async function show(page: Page): Promise<void> {
+  await openLifecycleMenu(page)
   await page
     .locator('tbody tr')
     .filter({ hasText: 'lifecycle-fixture' })
@@ -69,6 +75,7 @@ test('reveal clears on close, visibility event, route exit and cross-tab logout'
     await page.goto(base + '/targets')
     await expect(page.locator('tbody tr').filter({ hasText: 'lifecycle-fixture' })).toHaveCount(1)
     // ACL用Escape取消後不得保留開啟中的dialog或舊副本。
+    await openLifecycleMenu(page)
     await page.getByRole('button', { name: '目標權限', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.keyboard.press('Escape')
@@ -128,6 +135,7 @@ test('reveal clears on close, visibility event, route exit and cross-tab logout'
         delivered()
       }
     })
+    await openLifecycleMenu(page)
     await page
       .locator('tbody tr')
       .filter({ hasText: 'lifecycle-fixture' })
@@ -145,6 +153,7 @@ test('reveal clears on close, visibility event, route exit and cross-tab logout'
     }
     expect(await page.locator('dialog[open]').count()).toBe(0)
     // 重新開啟必須從空proof開始，舊response不能回填到新dialog。
+    await openLifecycleMenu(page)
     await page
       .locator('tbody tr')
       .filter({ hasText: 'lifecycle-fixture' })

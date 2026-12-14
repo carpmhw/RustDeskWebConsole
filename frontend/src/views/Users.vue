@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import type { UserRow } from '../api/management'
 import { generatePassword } from '../utils/password'
+import { placePopover } from '../utils/popover'
 import MfaPolicy from '../components/MfaPolicy.vue'
 import SessionDevices from '../components/SessionDevices.vue'
 import SessionSettings from '../components/SessionSettings.vue'
@@ -33,6 +34,9 @@ const method = ref<'password' | 'code'>('password')
 const proofPassword = ref('')
 const proofCode = ref('')
 const controller = new AbortController()
+const editor = ref<HTMLFormElement | null>(null)
+// 開啟面板的觸發鈕；取消或完成後送回焦點，避免鍵盤使用者回到頁首。
+let returnFocus: HTMLElement | null = null
 let alive = true
 const me = computed(() => auth.user?.id)
 // 正在檢視登入裝置的使用者；對話框關閉時清除，下次開啟重新讀取。
@@ -64,8 +68,17 @@ async function load(): Promise<void> {
     if (alive) error.value = auth.errorCode(failure)
   }
 }
-// 開啟單一操作面板；切換時清除前一個面板的輸入。
-function open(next: Operation): void {
+// 開啟單一操作面板；切換時清除前一個面板的輸入，並在 DOM 更新後聚焦第一個可輸入欄位。
+async function open(next: Operation, event?: Event): Promise<void> {
+  const trigger = event?.currentTarget
+  const menu = trigger instanceof HTMLElement ? trigger.closest<HTMLElement>('.user-menu') : null
+  // 從次要選單開啟時以選單觸發鈕作為回焦對象，選單項目在選單關閉後即不可見。
+  returnFocus = menu
+    ? document.querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)
+    : trigger instanceof HTMLElement
+      ? trigger
+      : null
+  menu?.hidePopover()
   clearSecrets()
   error.value = null
   success.value = false
@@ -79,11 +92,18 @@ function open(next: Operation): void {
           is_active: next.row.is_active,
         }
       : { username: '', email: '', role: 'viewer', is_active: true }
+  await nextTick()
+  editor.value?.querySelector<HTMLElement>('input:not([disabled]), select:not([disabled])')?.focus()
 }
-// 關閉面板並清除輸入。
-function close(): void {
+// 關閉面板並清除輸入；焦點回到開啟面板的按鈕（該列仍存在時）。
+async function close(): Promise<void> {
   operation.value = null
+  error.value = null
   clearSecrets()
+  const element = returnFocus
+  returnFocus = null
+  await nextTick()
+  if (alive && element?.isConnected) element.focus()
 }
 // 由瀏覽器產生初始密碼並填入欄位；完成後只顯示一次。
 function generate(): void {
@@ -148,6 +168,7 @@ async function submit(): Promise<void> {
       )
     if (!alive) return
     operation.value = null
+    returnFocus = null
     reveal.value = show && current.kind !== 'edit' && current.kind !== 'reset-totp' ? value : null
     copied.value = false
     success.value = true
@@ -190,12 +211,17 @@ onBeforeUnmount(() => {
         <h1>{{ t('usersUI.title') }}</h1>
         <p>{{ t('usersUI.hint') }}</p>
       </div>
-      <button class="primary" type="button" :disabled="busy" @click="open({ kind: 'create' })">
+      <button
+        class="primary"
+        type="button"
+        :disabled="busy"
+        @click="open({ kind: 'create' }, $event)"
+      >
         {{ t('usersUI.add') }}
       </button>
     </div>
     <div class="page-stack">
-      <p v-if="error" class="error-message" role="alert">{{ errorText }}</p>
+      <p v-if="error && !operation" class="error-message" role="alert">{{ errorText }}</p>
       <p v-if="success && !reveal" class="success-message" role="status">
         {{ t('usersUI.saved') }}
       </p>
@@ -228,7 +254,7 @@ onBeforeUnmount(() => {
             }}
           </h2>
         </div>
-        <form class="card-body" @submit.prevent="submit">
+        <form ref="editor" class="card-body" @submit.prevent="submit">
           <div class="form-narrow">
             <p v-if="operation.kind === 'reset-totp'">{{ t('usersUI.resetTotpHint') }}</p>
             <template v-if="operation.kind === 'create'">
@@ -300,6 +326,10 @@ onBeforeUnmount(() => {
               id-prefix="user"
               :disabled="busy"
             />
+            <!-- 送出失敗就近顯示在操作按鈕上方，不讓使用者回頁首找錯誤。 -->
+            <p v-if="error" class="error-message" role="alert" data-testid="user-form-error">
+              {{ errorText }}
+            </p>
             <div class="button-row">
               <button class="primary" type="submit" :disabled="busy">
                 {{
@@ -352,22 +382,9 @@ onBeforeUnmount(() => {
                       type="button"
                       class="secondary"
                       :disabled="busy"
-                      @click="open({ kind: 'edit', row })"
+                      @click="open({ kind: 'edit', row }, $event)"
                     >
                       {{ t('usersUI.edit') }}
-                    </button>
-                    <!-- 自己的密碼改在帳號安全頁變更：重設會撤銷自己的工作階段，自動產生的密碼來不及顯示。 -->
-                    <RouterLink v-if="row.id === me" class="secondary" :to="{ name: 'security' }">{{
-                      t('passwordUI.submitChange')
-                    }}</RouterLink>
-                    <button
-                      v-else
-                      type="button"
-                      class="secondary"
-                      :disabled="busy"
-                      @click="open({ kind: 'reset-password', row })"
-                    >
-                      {{ t('usersUI.resetPassword') }}
                     </button>
                     <button
                       type="button"
@@ -378,15 +395,45 @@ onBeforeUnmount(() => {
                     >
                       {{ t('sessionsUI.open') }}
                     </button>
-                    <button
-                      v-if="row.totp_enabled && row.id !== me"
-                      type="button"
-                      class="secondary"
-                      :disabled="busy"
-                      @click="open({ kind: 'reset-totp', row })"
-                    >
-                      {{ t('usersUI.resetTotp') }}
-                    </button>
+                    <!-- 自己的密碼改在帳號安全頁變更：重設會撤銷自己的工作階段，自動產生的密碼來不及顯示。 -->
+                    <RouterLink v-if="row.id === me" class="secondary" :to="{ name: 'security' }">{{
+                      t('passwordUI.submitChange')
+                    }}</RouterLink>
+                    <template v-else>
+                      <button
+                        type="button"
+                        class="secondary"
+                        :disabled="busy"
+                        :popovertarget="'user-menu-' + row.id"
+                        :aria-controls="'user-menu-' + row.id"
+                        :aria-label="t('usersUI.moreNamed', { name: row.username })"
+                      >
+                        {{ t('usersUI.more') }}
+                      </button>
+                      <div
+                        :id="'user-menu-' + row.id"
+                        class="target-menu user-menu"
+                        popover="auto"
+                        :aria-label="t('usersUI.moreNamed', { name: row.username })"
+                        @toggle="placePopover"
+                      >
+                        <button
+                          type="button"
+                          :disabled="busy"
+                          @click="open({ kind: 'reset-password', row }, $event)"
+                        >
+                          {{ t('usersUI.resetPassword') }}
+                        </button>
+                        <button
+                          v-if="row.totp_enabled"
+                          type="button"
+                          :disabled="busy"
+                          @click="open({ kind: 'reset-totp', row }, $event)"
+                        >
+                          {{ t('usersUI.resetTotp') }}
+                        </button>
+                      </div>
+                    </template>
                   </div>
                 </td>
               </tr>

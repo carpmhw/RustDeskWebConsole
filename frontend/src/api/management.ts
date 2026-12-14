@@ -41,6 +41,8 @@ export interface TargetRow {
   created_by: string
   has_password: boolean
   permissions: TargetRights
+  // 僅反映目前登入者本人的收藏。
+  is_favorite: boolean
   version: number
   created_at: string
   updated_at: string
@@ -50,6 +52,25 @@ export interface TargetPage {
   page: number
   page_size: number
   items: TargetRow[]
+}
+// 本人工作區摘要：只含可見目標的顯示欄位與目前連線能力，不含名稱快照以外的資料。
+export interface WorkspaceTarget {
+  id: string
+  name: string
+  rustdesk_id: string
+  group_name: string | null
+  can_connect: boolean
+  connected_at: string | null
+}
+export interface Workspace {
+  visible_count: number
+  favorite_count: number
+  favorites: { page: number; page_size: number; items: WorkspaceTarget[] }
+  recent: WorkspaceTarget[]
+}
+export interface TargetGroups {
+  items: string[]
+  truncated: boolean
 }
 export interface TargetGrant {
   user_id: string | null

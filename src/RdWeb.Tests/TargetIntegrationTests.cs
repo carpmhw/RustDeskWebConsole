@@ -69,6 +69,43 @@ public sealed class TargetIntegrationTests
         using var page = await owner.GetAsync("/api/v1/targets?q=fixture&group=work&page_size=1"); var result = await page.Content.ReadFromJsonAsync<JsonElement>(); Assert.Equal(1, result.GetProperty("count").GetInt32()); Assert.Equal(1, result.GetProperty("items").GetArrayLength());
         using var invalid = await owner.GetAsync("/api/v1/targets?page_size=101"); Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
     }
+    // 群組建議不受目標分頁限制，去重排序後只含呼叫者可見目標的非空群組，片段搜尋不洩漏他人群組。
+    [Fact]
+    public async Task GroupSuggestionsCoverVisibleTargetsAcrossPages()
+    {
+        await using var factory = new TestApplicationFactory(); var server = await SeedServerAsync(factory);
+        using var owner = await LoginAsync(factory, "owner", "operator"); using var other = await LoginAsync(factory, "other", "operator");
+        foreach (var (name, id, group) in new[] { ("a-first", "id-1", "alpha"), ("b-second", "id-2", "alpha"), ("c-blank", "id-3", (string?)null), ("z-last", "id-4", "zeta-ops") })
+        { using var created = await owner.PostAsJsonAsync("/api/v1/targets", new { server_id = server, name, rustdesk_id = id, group_name = group }); Assert.Equal(HttpStatusCode.Created, created.StatusCode); }
+        using var hidden = await other.PostAsJsonAsync("/api/v1/targets", new { server_id = server, name = "hidden", rustdesk_id = "id-5", group_name = "secret-ops" }); Assert.Equal(HttpStatusCode.Created, hidden.StatusCode);
+        using var firstPage = await owner.GetAsync("/api/v1/targets?page_size=1"); Assert.DoesNotContain("zeta-ops", await firstPage.Content.ReadAsStringAsync());
+        using var all = await owner.GetAsync("/api/v1/targets/groups"); Assert.Equal(HttpStatusCode.OK, all.StatusCode);
+        var body = await all.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(["alpha", "zeta-ops"], body.GetProperty("items").EnumerateArray().Select(item => item.GetString()));
+        Assert.False(body.GetProperty("truncated").GetBoolean());
+        using var fragment = await owner.GetAsync("/api/v1/targets/groups?q=ops");
+        Assert.Equal(["zeta-ops"], (await fragment.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray().Select(item => item.GetString()));
+    }
+    // 建議最多50項並標示截斷；超長輸入400、未登入401，皆不回傳任何群組。
+    [Fact]
+    public async Task GroupSuggestionsAreBoundedAndRequireSession()
+    {
+        await using var factory = new TestApplicationFactory(); var server = await SeedServerAsync(factory);
+        using var admin = await LoginAsync(factory, "admin", "admin");
+        await using (var database = await factory.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
+        {
+            var creator = (await database.Users.SingleAsync(user => user.Username == "admin")).Id;
+            for (var index = 0; index < 55; index++) database.Targets.Add(new Target { ServerId = server, Name = "bulk-" + index, RustDeskId = "bulk-" + index, GroupName = $"group-{index:D2}", CreatedBy = creator });
+            await database.SaveChangesAsync();
+        }
+        using var bounded = await admin.GetAsync("/api/v1/targets/groups?q=group"); Assert.Equal(HttpStatusCode.OK, bounded.StatusCode);
+        var body = await bounded.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(50, body.GetProperty("items").GetArrayLength()); Assert.True(body.GetProperty("truncated").GetBoolean());
+        Assert.Equal("group-00", body.GetProperty("items")[0].GetString());
+        using var tooLong = await admin.GetAsync("/api/v1/targets/groups?q=" + new string('x', 65)); Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+        using var anonymous = factory.CreateClient(); anonymous.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        using var denied = await anonymous.GetAsync("/api/v1/targets/groups"); Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+    }
     // 只替換密碼也必須增加TargetVersion，避免舊DTO覆蓋較新的密碼。
     [Fact]
     public async Task PasswordOnlyUpdateAdvancesTargetVersion()

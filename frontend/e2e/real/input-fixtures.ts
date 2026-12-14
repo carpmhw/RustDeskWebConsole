@@ -140,7 +140,7 @@ export async function openConsoleLink(page: Page, fixture: InputFixture): Promis
   await page
     .locator('tbody tr')
     .filter({ hasText: fixture.name })
-    .getByRole('link', { name: '連線', exact: true })
+    .getByRole('link', { name: /^連線到「/ })
     .click()
   const result = await popup
   await result.bringToFront()
