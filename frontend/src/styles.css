@@ -1431,7 +1431,6 @@ textarea {
   flex: 1;
   min-width: 0;
 }
-.console-toolbar-handle,
 .console-toolbar-essential {
   display: flex;
   align-items: center;
@@ -1440,26 +1439,69 @@ textarea {
 .console-toolbar-essential {
   margin-inline-start: auto;
 }
-.console-toolbar-handle button,
 .console-toolbar-essential button {
   min-height: var(--control-height-sm);
   padding: 0 var(--space-2);
 }
-/* 工具列與感應條共用第一列，狀態與遠端畫面各自排在下方，避免攔截畫面頂端的點擊。 */
-.console-stage--floating > .console-workspace-toolbar,
-.console-stage--floating > .console-toolbar-reveal {
-  grid-row: 1;
-  grid-column: 1;
+.console-toolbar-dock {
+  min-width: 0;
 }
-.console-stage--floating > .console-workspace-toolbar {
-  max-height: 30dvh;
-  overflow: auto;
+/* 浮層只定位在遠端畫面那一格，不參與列高計算，也不遮住上方的閒置警告。 */
+.console-stage--floating {
+  position: relative;
+  grid-template-rows: auto minmax(160px, 1fr);
 }
-/* 感應範圍只佔工具列上方內距，不覆蓋按鈕。 */
-.console-stage--floating > .console-toolbar-reveal {
+.console-stage--floating .console-toolbar-dock {
+  position: absolute;
+  grid-area: 2 / 1;
+  inset: 0;
   z-index: 1;
-  align-self: start;
-  height: var(--space-1);
+  display: flex;
+  align-items: center;
+  pointer-events: none;
+}
+.console-toolbar-handle {
+  order: 1;
+  pointer-events: auto;
+  flex: 0 0 2rem;
+  min-height: 3rem;
+  padding: 0;
+  border-radius: 0 var(--control-radius) var(--control-radius) 0;
+  background: var(--raised);
+  box-shadow: 0 2px 8px #0004;
+}
+.console-toolbar-handle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.console-stage--floating .console-workspace-toolbar {
+  pointer-events: auto;
+  display: grid;
+  width: 16rem;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  gap: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 0 var(--panel-radius) var(--panel-radius) 0;
+  box-shadow: 0 4px 16px #0005;
+}
+.console-stage--floating :is(.console-toolbar, .console-toolgroup) {
+  flex-direction: column;
+  align-items: stretch;
+}
+.console-stage--floating .console-toolgroup + .console-toolgroup {
+  border-top: 1px solid var(--soft-line);
+  padding-top: var(--space-2);
+}
+.console-stage--floating .console-toolbar label:not(.check-label) {
+  justify-content: space-between;
+}
+.console-stage--floating .console-toolbar-essential {
+  margin: 0;
+}
+.console-stage--floating .console-toolbar-essential button {
+  width: 100%;
 }
 .console-workspace .console-toolbar {
   margin: 0;

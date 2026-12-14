@@ -123,11 +123,11 @@ for (const width of [375, 768, 1024, 1440]) {
         String(focused),
       )
       for (const zoom of ['fit', 'original', '0.5', '1', '1.5', '2']) {
-        // 專注模式工具列預設收合：滑鼠懸停展開，調整後移開指標收合，不讓浮動列蓋住畫面。
-        if (focused) await page.getByTestId('console-toolbar-toggle').hover()
+        // 每次調整後收回側欄，確認把手開關不會讓遠端座標偏移。
+        if (focused) await page.getByTestId('console-toolbar-toggle').click()
         await page.getByTestId('console-zoom').selectOption(zoom)
         if (focused) {
-          await page.mouse.move(1, (page.viewportSize()?.height ?? 900) - 1)
+          await page.getByTestId('console-toolbar-toggle').click()
           await expect(page.getByTestId('console-zoom')).toBeHidden()
         }
         await center(page)
@@ -309,43 +309,40 @@ test('composition strip stays inside a scrolled zoomed viewport near its corner'
   expect(strip.y + strip.height).toBeLessThanOrEqual(box.y + size.h)
 })
 
-// 工具列與透明感應區都不能覆蓋遠端視窗，否則最上緣的遠端控制項會無法點擊。
-async function expectUncoveredViewport(page: Page): Promise<void> {
-  const viewport = (await page.getByTestId('console-viewport').boundingBox())!
-  for (const id of ['console-toolbar-panel', 'console-toolbar-reveal']) {
-    const box = (await page.getByTestId(id).boundingBox())!
-    expect(box.y + box.height, id).toBeLessThanOrEqual(viewport.y)
-  }
-}
-
-// 專注模式浮動列：滑鼠移到頂端展開、離開收合；釘選後不自動收合。收合時仍保留展開與中斷入口。
-test('floating toolbar expands on hover and stays open when pinned', async ({ page }) => {
+// 左側把手只接受明確切換，工具操作不得送出遠端點擊或改變畫面幾何。
+test('left toolbar toggles by click without moving or resizing the remote screen', async ({
+  page,
+}) => {
   await page.goto(fixture)
   await page.getByTestId('console-focus-mode').click()
+  await center(page)
+  const before = await state(page)
+  const viewport = page.getByTestId('console-viewport')
+  const canvas = page.getByTestId('console-canvas')
+  const view = (await viewport.boundingBox())!
+  const screen = await canvas.boundingBox()
   const toggle = page.getByTestId('console-toolbar-toggle')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  await expect(page.getByTestId('console-zoom')).toBeHidden()
-  await expect(page.getByTestId('console-end')).toBeVisible()
-  await expectUncoveredViewport(page)
-  // 只移到畫面頂端感應條（遠離工具列水平位置）也能展開。
-  const stage = (await page.getByTestId('console-stage').boundingBox())!
-  const reveal = (await page.getByTestId('console-toolbar-reveal').boundingBox())!
-  await page.mouse.move(stage.x + stage.width - 20, reveal.y + reveal.height / 2)
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expect(page.getByTestId('console-zoom')).toBeVisible()
-  await expectUncoveredViewport(page)
-  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height - 20)
-  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  // 釘選後指標離開仍維持展開；取消釘選才恢復自動收合。
   await toggle.hover()
-  await page.getByTestId('console-toolbar-pin').click()
-  await expect(page.getByTestId('console-toolbar-pin')).toHaveAttribute('aria-pressed', 'true')
-  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height - 20)
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await expectUncoveredViewport(page)
-  await page.getByTestId('console-toolbar-pin').click()
-  await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height - 20)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  const handle = (await toggle.boundingBox())!
+  expect(handle.x).toBe(view.x)
+  expect(handle.y + handle.height / 2).toBeCloseTo(view.y + view.height / 2, 0)
+  await toggle.click()
+  await page.mouse.move(view.x + view.width - 10, view.y + 5)
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  const panel = (await page.getByTestId('console-toolbar-panel').boundingBox())!
+  expect(panel.x).toBe(view.x)
+  expect(panel.y).toBeGreaterThanOrEqual(view.y)
+  expect(panel.width).toBeLessThan(view.width)
+  expect(await viewport.boundingBox()).toEqual(view)
+  expect(await canvas.boundingBox()).toEqual(screen)
+  expect((await state(page)).points).toBe(before.points)
+  await center(page)
+  await expect(page.getByTestId('console-zoom')).toBeVisible()
+  await toggle.click()
+  await expect(page.getByTestId('console-zoom')).toBeHidden()
+  expect(await viewport.boundingBox()).toEqual(view)
+  expect(await canvas.boundingBox()).toEqual(screen)
   expect((await state(page)).issues).toBe(0)
 })
 
@@ -363,25 +360,29 @@ test('floating toolbar is operable by keyboard with focus return', async ({ page
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(toggle).toBeFocused()
   await expect(page.getByTestId('console-zoom')).toBeHidden()
-  // 收合時展開鈕仍在 Tab 順序中，中斷入口可直接以鍵盤觸發。
+  // 再次展開後可用鍵盤中斷連線。
+  await page.keyboard.press('Enter')
+  await page.keyboard.press('Tab')
+  await expect(page.getByTestId('console-zoom')).toBeFocused()
   await page.getByTestId('console-end').focus()
   await page.keyboard.press('Enter')
   expect((await state(page)).ended).toBe(true)
 })
 
-// 全螢幕時收合列仍可中斷；釘選展開後閒置警告與繼續按鈕位於工具列之外、不被遮蔽。
+// 全螢幕展開側欄時保留遠端視窗大小，閒置警告與繼續按鈕不被遮蔽。
 test('fullscreen keeps end and idle warning reachable', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 700 })
   await page.goto(fixture)
   await page.getByTestId('public-warning-toggle').click()
   await page.getByTestId('console-fullscreen').click()
   await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true)
-  // 從工具列按下全螢幕後焦點仍在工具區，依規則維持展開；釘選後即使焦點離開也不收合。
   const toggle = page.getByTestId('console-toolbar-toggle')
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-  await page.getByTestId('console-toolbar-pin').click()
+  await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  const viewport = page.getByTestId('console-viewport')
+  const view = await viewport.boundingBox()
+  await toggle.click()
   await expect(page.getByTestId('console-zoom')).toBeVisible()
-  await expectUncoveredViewport(page)
+  expect(await viewport.boundingBox()).toEqual(view)
   // 以畫面中心命中測試確認繼續按鈕最上層就是它本身。
   const covered = await page.getByTestId('public-warning-continue').evaluate((node) => {
     const rect = node.getBoundingClientRect()
@@ -396,10 +397,8 @@ test('fullscreen keeps end and idle warning reachable', async ({ page }) => {
 
 test.describe('touch', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
-  // 觸控沒有懸停：點展開鈕展開，點回畫面收合並取得遠端輸入焦點。
-  test('floating toolbar expands by tap and collapses when the screen is tapped', async ({
-    page,
-  }) => {
+  // 觸控點擊畫面不改變工具列狀態，只有再次點擊把手才收合。
+  test('touch toggles the toolbar only through the handle', async ({ page }) => {
     await page.goto(fixture)
     await page.getByTestId('console-focus-mode').tap()
     const toggle = page.getByTestId('console-toolbar-toggle')
@@ -409,7 +408,9 @@ test.describe('touch', () => {
     expect(await pageOverflows(page)).toBe(false)
     const canvas = (await page.getByTestId('console-canvas').boundingBox())!
     await page.touchscreen.tap(canvas.x + canvas.width / 2, canvas.y + canvas.height - 10)
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true')
     await expect(page.getByTestId('console-end')).toBeVisible()
+    await toggle.tap()
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 })

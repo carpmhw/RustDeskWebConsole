@@ -51,7 +51,6 @@ export const messages = {
       },
       expandToolbar: '展開工具列',
       collapseToolbar: '收合工具列',
-      pinToolbar: '釘選工具列',
       input: '遠端文字輸入',
       operations: {
         input_text_too_large: '輸入文字超過 4 KiB，請分次輸入。',
@@ -601,7 +600,6 @@ export const messages = {
       },
       expandToolbar: 'Show toolbar',
       collapseToolbar: 'Hide toolbar',
-      pinToolbar: 'Pin toolbar',
       input: 'Remote text input',
       operations: {
         input_text_too_large: 'Input text exceeds 4 KiB. Send it in smaller parts.',
