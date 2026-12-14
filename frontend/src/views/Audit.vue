@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { usePreferencesStore } from '../stores/preferences'
@@ -41,8 +41,22 @@ const action = ref('')
 const result = ref('')
 const busy = ref(false)
 const error = ref<string | null>(null)
+const usersError = ref(false)
 // 首次查詢完成前不顯示空狀態，避免載入中誤判為沒有紀錄。
 const loaded = ref(false)
+interface AppliedQuery {
+  days: (typeof ranges)[number]
+  from: string
+  to: string
+  user: string
+  action: string
+  result: string
+}
+// 最後一次成功查詢的條件（UTC 起訖已固定）；翻頁與匯出只沿用它，不讀表單草稿也不重算現在時間。
+const applied = ref<AppliedQuery | null>(null)
+// 最近一次失敗的操作，讓重試沿用同一組條件與頁碼。
+const retryLast = shallowRef<(() => void) | null>(null)
+let revision = 0
 const controller = new AbortController()
 let alive = true
 const errorText = computed(() => {
@@ -50,23 +64,22 @@ const errorText = computed(() => {
   return t(te('errors.' + error.value) ? 'errors.' + error.value : 'errors.service_unavailable')
 })
 
-// 以目前篩選組出查詢字串；時間範圍以「現在往前 N 天」換算為 UTC。
-function filters(): URLSearchParams {
-  const query = new URLSearchParams()
-  const now = Date.now()
-  query.set('from', new Date(now - days.value * 86_400_000).toISOString())
-  query.set('to', new Date(now).toISOString())
-  if (user.value) query.set('user_id', user.value)
-  if (action.value) query.set('action', action.value)
-  if (result.value) query.set('result', result.value)
+// 已套用條件轉成查詢字串；只含固定欄位，頁碼與時區由呼叫端各自加上。
+function filters(value: AppliedQuery): URLSearchParams {
+  const query = new URLSearchParams({ from: value.from, to: value.to })
+  if (value.user) query.set('user_id', value.user)
+  if (value.action) query.set('action', value.action)
+  if (value.result) query.set('result', value.result)
   return query
 }
-// 讀取目前頁；離頁或新請求後晚到的回應不更新畫面。
-async function load(): Promise<void> {
+// 讀取指定條件與頁碼；成功才整批替換列表、頁碼與已套用條件，失敗保留上次成功結果。
+async function load(candidate: AppliedQuery, target: number): Promise<void> {
+  const current = ++revision
   busy.value = true
   error.value = null
-  const query = filters()
-  query.set('page', String(page.value))
+  retryLast.value = null
+  const query = filters(candidate)
+  query.set('page', String(target))
   try {
     const value = await auth.request<AuditPage>(
       'api/v1/audit?' + query.toString(),
@@ -74,41 +87,85 @@ async function load(): Promise<void> {
       undefined,
       controller.signal,
     )
-    if (!alive) return
+    if (!alive || current !== revision) return
     rows.value = value.items
     total.value = value.total
+    page.value = target
+    applied.value = candidate
     loaded.value = true
   } catch (failure) {
-    if (alive) error.value = auth.errorCode(failure)
+    if (!alive || current !== revision) return
+    error.value = auth.errorCode(failure)
+    retryLast.value = () => void load(candidate, target)
   } finally {
-    if (alive) busy.value = false
+    if (alive && current === revision) busy.value = false
   }
 }
-// 讀取使用者下拉選單；失敗不阻擋稽核列表。
+// 讀取使用者下拉選單；失敗只標示選項錯誤並可單獨重試，不清空列表或已套用條件。
 async function loadUsers(): Promise<void> {
+  usersError.value = false
   try {
     const value = await auth.request<UserRow[]>('api/v1/users', 'GET', undefined, controller.signal)
     if (alive) users.value = value
   } catch {
-    if (alive) users.value = []
+    if (alive) usersError.value = true
   }
 }
-// 套用篩選並回到第一頁。
+// 首次與明確查詢才以「現在往前 N 天」換算 UTC 起訖，並回到第一頁。
 function search(): void {
-  page.value = 1
-  void load()
+  const now = Date.now()
+  void load(
+    {
+      days: days.value,
+      from: new Date(now - days.value * 86_400_000).toISOString(),
+      to: new Date(now).toISOString(),
+      user: user.value,
+      action: action.value,
+      result: result.value,
+    },
+    1,
+  )
 }
-// 前後翻頁。
+// 翻頁沿用已套用條件與固定起訖，只改頁碼。
 function changePage(delta: number): void {
-  page.value += delta
-  void load()
+  if (applied.value) void load(applied.value, page.value + delta)
 }
-// 依目前篩選匯出 CSV，帶入顯示偏好的時區；使用者點擊才產生 Blob 並立即撤銷 URL。
+// 重試最近一次失敗的查詢或翻頁，不重新讀取表單草稿。
+function retry(): void {
+  retryLast.value?.()
+}
+// 表單草稿與已套用條件不同時提示：翻頁與匯出仍使用已套用條件。
+const pending = computed(
+  () =>
+    !!applied.value &&
+    (applied.value.days !== days.value ||
+      applied.value.user !== user.value ||
+      applied.value.action !== action.value ||
+      applied.value.result !== result.value),
+)
+// 已套用條件摘要：起訖以顯示時區呈現，其餘條件以選單文字呈現。
+const summary = computed(() => {
+  const value = applied.value
+  if (!value) return ''
+  const name = value.user
+    ? (users.value.find((item) => item.id === value.user)?.username ?? value.user)
+    : t('auditUI.allUsers')
+  return t('auditUI.appliedSummary', {
+    from: formatTimestamp(value.from, preferences.timeZone, preferences.locale),
+    to: formatTimestamp(value.to, preferences.timeZone, preferences.locale),
+    user: name,
+    action: value.action ? t('auditUI.actions.' + value.action) : t('auditUI.allActions'),
+    result: value.result ? t('auditUI.results.' + value.result) : t('auditUI.allResults'),
+  })
+})
+// 依已套用條件匯出 CSV，只加上顯示偏好時區、不帶頁碼；從未成功查詢時不匯出。點擊才產生 Blob 並立即撤銷 URL。
 async function exportCsv(): Promise<void> {
-  if (busy.value) return
+  const value = applied.value
+  if (busy.value || !value) return
   busy.value = true
   error.value = null
-  const query = filters()
+  retryLast.value = null
+  const query = filters(value)
   query.set('time_zone', preferences.timeZone)
   try {
     const csv = await auth.request<string>(
@@ -177,7 +234,7 @@ function detailText(row: AuditRow): string {
 }
 onMounted(() => {
   void loadUsers()
-  void load()
+  search()
 })
 // 離頁取消請求，晚到回應不恢復舊資料。
 onBeforeUnmount(() => {
@@ -195,7 +252,18 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="page-stack">
-      <p v-if="error" class="error-message" role="alert">{{ errorText }}</p>
+      <p v-if="error" class="error-message" role="alert">
+        {{ errorText }}
+        <button
+          v-if="retryLast"
+          type="button"
+          class="text-button"
+          data-testid="audit-retry"
+          @click="retry"
+        >
+          {{ t('auditUI.retry') }}
+        </button>
+      </p>
       <section class="card">
         <form class="card-body target-filters" @submit.prevent="search">
           <div>
@@ -214,6 +282,12 @@ onBeforeUnmount(() => {
                 {{ item.username }}
               </option>
             </select>
+            <p v-if="usersError" class="field-hint" role="alert" data-testid="audit-users-error">
+              {{ t('auditUI.usersFailed') }}
+              <button type="button" class="text-button" @click="loadUsers">
+                {{ t('auditUI.retry') }}
+              </button>
+            </p>
           </div>
           <div>
             <label for="audit-action">{{ t('auditUI.action') }}</label
@@ -236,8 +310,14 @@ onBeforeUnmount(() => {
             {{ t('auditUI.search') }}
           </button>
         </form>
+        <div class="card-body audit-applied" data-testid="audit-applied">
+          <p v-if="summary" data-testid="audit-summary">{{ summary }}</p>
+          <p v-if="pending" class="notice" role="status" data-testid="audit-pending">
+            {{ t('auditUI.pendingChanges') }}
+          </p>
+        </div>
         <div class="transfer-toolbar">
-          <button type="button" :disabled="busy" @click="exportCsv">
+          <button type="button" :disabled="busy || !applied" @click="exportCsv">
             {{ t('auditUI.export') }}
           </button>
         </div>
@@ -285,12 +365,12 @@ onBeforeUnmount(() => {
           </table>
         </div>
         <div class="pagination">
-          <button type="button" :disabled="busy || page <= 1" @click="changePage(-1)">
+          <button type="button" :disabled="busy || !applied || page <= 1" @click="changePage(-1)">
             {{ t('targetUI.previous') }}</button
           ><span>{{ t('auditUI.page', { page, count: total }) }}</span
           ><button
             type="button"
-            :disabled="busy || page * pageSize >= total"
+            :disabled="busy || !applied || page * pageSize >= total"
             @click="changePage(1)"
           >
             {{ t('targetUI.next') }}

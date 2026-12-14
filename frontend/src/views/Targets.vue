@@ -4,6 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from '../stores/auth'
 import { usePreferencesStore } from '../stores/preferences'
 import { formatTimestamp } from '../utils/dateTime'
+import { placePopover } from '../utils/popover'
 import type { AvailableServer, TargetGroups, TargetPage, TargetRow } from '../api/management'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import TargetEditor from '../components/TargetEditor.vue'
@@ -158,23 +159,6 @@ function canConnect(row: TargetRow): boolean {
 // 列選單只在至少有一項獲准操作時出現，不呈現空選單。
 function hasMenu(row: TargetRow): boolean {
   return canEdit(row) || canReveal(row) || auth.user?.role === 'admin'
-}
-// 選單在 top layer 以 fixed 定位，避開表格捲動容器裁切；開啟後依觸發鈕計算並夾在視窗內。
-function placeMenu(event: Event): void {
-  const menu = event.target as HTMLElement
-  if ((event as ToggleEvent).newState !== 'open') return
-  const trigger = document.querySelector<HTMLElement>(`[popovertarget="${menu.id}"]`)
-  if (!trigger) return
-  const anchor = trigger.getBoundingClientRect()
-  const margin = 8
-  const left = Math.max(margin, Math.min(anchor.left, innerWidth - menu.offsetWidth - margin))
-  const below = anchor.bottom + 4
-  const top =
-    below + menu.offsetHeight > innerHeight - margin
-      ? Math.max(margin, anchor.top - menu.offsetHeight - 4)
-      : below
-  menu.style.left = left + 'px'
-  menu.style.top = top + 'px'
 }
 // 換頁、重新查詢或視窗變動時關閉浮層，不讓選單停留在錯位或已被取代的列上。
 function closeMenus(): void {
@@ -484,7 +468,7 @@ onBeforeUnmount(() => {
           class="target-menu"
           popover="auto"
           :aria-label="t('targetUI.listActions')"
-          @toggle="placeMenu"
+          @toggle="placePopover"
         >
           <button type="button" :disabled="busy" @click="exportCsv">
             {{ t('targetUI.exportCsv') }}</button
@@ -611,7 +595,7 @@ onBeforeUnmount(() => {
                     class="target-menu"
                     popover="auto"
                     :aria-label="t('targetUI.rowActionsNamed', { name: row.name })"
-                    @toggle="placeMenu"
+                    @toggle="placePopover"
                   >
                     <button
                       v-if="canEdit(row)"

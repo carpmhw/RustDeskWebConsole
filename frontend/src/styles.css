@@ -394,9 +394,47 @@ p {
   color: var(--ink);
   font-weight: 600;
 }
+/* 系統管理觸發鈕外觀同導覽連結；目前頁面屬於管理區時沿用選中樣式。 */
+.app-nav .admin-menu-trigger {
+  min-height: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.app-nav .admin-menu-trigger.is-current {
+  background: var(--subtle);
+  color: var(--ink);
+  font-weight: 600;
+}
+/* 系統管理選單是 auto popover；位置由開啟時的觸發鈕計算。 */
+.admin-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 180px; /* px-allow: 選單最小寬度 */
+  padding: var(--space-1);
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control-radius);
+}
+.admin-menu:popover-open {
+  display: grid;
+  gap: var(--space-half);
+}
+.app-nav .admin-menu a {
+  display: block;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-sm);
+}
 /* 強制色彩模式會移除背景，改以系統色外框保留目前頁面指示。 */
 @media (forced-colors: active) {
-  .app-nav a[aria-current='page'] {
+  .app-nav a[aria-current='page'],
+  .app-nav .admin-menu-trigger.is-current {
     outline: 2px solid LinkText;
   }
 }

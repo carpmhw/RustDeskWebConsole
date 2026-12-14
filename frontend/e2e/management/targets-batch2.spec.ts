@@ -11,6 +11,7 @@ import {
   origin,
   password,
   resetStack,
+  openAdminPage,
 } from './helpers/fixtures'
 
 // 管理矩陣保留真正API與隔離stack，不增加production test bypass。
@@ -587,7 +588,7 @@ test('target list applies group search and keeps query states distinct', async (
     )
     await page.getByRole('button', { name: '搜尋', exact: true }).click()
     await leaveArrived
-    await page.getByRole('link', { name: 'RustDesk 伺服器', exact: true }).click()
+    await openAdminPage(page, 'RustDesk 伺服器')
     await expect(
       page.getByRole('heading', { level: 1, name: 'RustDesk 伺服器', exact: true }),
     ).toBeVisible()

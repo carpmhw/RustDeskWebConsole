@@ -1,5 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page, type Request } from '@playwright/test'
 import {
+  api,
   base,
   createFixture,
   fillPrivate,
@@ -7,6 +8,7 @@ import {
   origin,
   password,
   resetStack,
+  openAdminPage,
 } from './helpers/fixtures'
 
 // 每個案例使用全新 backend／DB／KV。
@@ -24,7 +26,7 @@ test('admin views, filters and exports audit and changes retention', async ({ pa
       await held
       await route.continue()
     })
-    await page.locator('.app-nav').getByRole('link', { name: '稽核', exact: true }).click()
+    await openAdminPage(page, '稽核')
     await expect(page.getByRole('heading', { name: '稽核紀錄', exact: true })).toBeVisible()
     await expect(page.getByText('這段期間沒有符合條件的紀錄。', { exact: true })).toHaveCount(0)
     // 放行後之後的查詢不再延遲（held 已完成）。
@@ -135,6 +137,191 @@ test('non-admins cannot reach the audit page', async ({ page }) => {
     ).toHaveCount(0)
     await page.goto(base + '/audit')
     await expect(page).toHaveURL(origin + base + '/')
+  } finally {
+    await fixture.context.dispose()
+  }
+})
+
+// 只取稽核列表或匯出請求的公開查詢參數，不保存回應內容。
+function auditQuery(request: Request): URLSearchParams {
+  return new URL(request.url()).searchParams
+}
+
+// 等待下一個稽核列表請求並回傳其查詢參數。
+async function nextList(page: Page, action: () => Promise<void>): Promise<URLSearchParams> {
+  const request = page.waitForRequest((value) =>
+    new URL(value.url()).pathname.endsWith('/api/v1/audit'),
+  )
+  await action()
+  return auditQuery(await request)
+}
+
+// 以與畫面相同的 Intl 設定格式化 UTC 時間，比對摘要是否使用顯示時區與語系。
+async function formatted(page: Page, value: string, zone: string, locale: string): Promise<string> {
+  return page.evaluate(
+    ([iso, timeZone, lang]) =>
+      new Intl.DateTimeFormat(lang, {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      })
+        .format(new Date(iso!))
+        .replace(/\s+/g, ' '),
+    [value, zone, locale],
+  )
+}
+
+// 建立超過一頁的目標變更紀錄，讓翻頁可實際驗證；只用正式 API。
+async function seedTargetChanges(
+  fixture: Awaited<ReturnType<typeof createFixture>>,
+  count: number,
+): Promise<void> {
+  const server = await api<{ id: string }>(
+    fixture.context,
+    'servers',
+    'POST',
+    {
+      name: 'audit-server',
+      id_server: 'server.example:21116',
+      relay_server: 'relay.example:21117',
+      public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+      transport: 'tcp',
+      enabled: true,
+      allow_private_network: false,
+      version: 0,
+    },
+    fixture.admin.access_token,
+  )
+  for (let index = 0; index < count; index++)
+    await api(
+      fixture.context,
+      'targets',
+      'POST',
+      { name: 'audit-' + index, server_id: server.id, rustdesk_id: 'audit-' + index },
+      fixture.admin.access_token,
+    )
+}
+
+// 翻頁與匯出沿用已成功查詢的 UTC 起訖與條件；未送出的草稿只提示，不影響匯出，匯出不帶頁碼。
+test('audit paging and export reuse the applied query', async ({ page }) => {
+  const fixture = await createFixture('admin')
+  try {
+    await seedTargetChanges(fixture, 55)
+    await loginUi(page, fixture.user.username)
+    await openAdminPage(page, '稽核')
+    await page.getByLabel('動作', { exact: true }).selectOption('TargetChanged')
+    // 稽核由背景佇列寫入：重新查詢直到超過一頁，不用固定等待。
+    let applied = new URLSearchParams()
+    await expect(async () => {
+      applied = await nextList(page, () =>
+        page.getByRole('button', { name: '查詢', exact: true }).click(),
+      )
+      await expect(page.getByRole('button', { name: '下一頁', exact: true })).toBeEnabled({
+        timeout: 1000,
+      })
+    }).toPass({ timeout: 20000 })
+    expect(applied.get('action')).toBe('TargetChanged')
+    const next = await nextList(page, () =>
+      page.getByRole('button', { name: '下一頁', exact: true }).click(),
+    )
+    expect([next.get('from'), next.get('to'), next.get('action'), next.get('page')]).toEqual([
+      applied.get('from'),
+      applied.get('to'),
+      'TargetChanged',
+      '2',
+    ])
+    await expect(page.getByText(/^第 2 頁 · 共 \d+ 筆$/)).toBeVisible()
+    // 草稿改成失敗但未查詢：提示有未套用變更，匯出仍是原條件且不帶頁碼。
+    await page.getByLabel('結果', { exact: true }).selectOption('Failure')
+    await expect(page.getByTestId('audit-pending')).toBeVisible()
+    const exported = page.waitForRequest((value) =>
+      new URL(value.url()).pathname.endsWith('/api/v1/audit/export'),
+    )
+    const download = page.waitForEvent('download')
+    await page.getByRole('button', { name: '匯出 CSV', exact: true }).click()
+    const query = auditQuery(await exported)
+    await download
+    expect([query.get('from'), query.get('to'), query.get('action')]).toEqual([
+      applied.get('from'),
+      applied.get('to'),
+      'TargetChanged',
+    ])
+    expect(query.has('result')).toBe(false)
+    expect(query.has('page')).toBe(false)
+    expect(query.get('time_zone')).toBe('Asia/Taipei')
+    // 摘要以顯示時區與語系呈現已套用的起訖。
+    await expect(page.getByTestId('audit-applied')).toContainText(
+      await formatted(page, applied.get('to')!, 'Asia/Taipei', 'zh-TW'),
+    )
+  } finally {
+    await fixture.context.dispose()
+  }
+})
+
+// 使用者選項與列表錯誤分開：選項失敗可單獨重試；列表首次失敗不可匯出，之後失敗保留上次結果。
+test('audit separates option and list failures with retry', async ({ page }) => {
+  const fixture = await createFixture('admin')
+  try {
+    await loginUi(page, fixture.user.username)
+    // 使用者選項第一次讀取失敗，列表首次查詢也失敗；只攔截各自一次。
+    await page.route(
+      (url) => url.pathname.endsWith('/api/v1/users'),
+      (route) => route.fulfill({ status: 503, json: { code: 'service_unavailable' } }),
+      { times: 1 },
+    )
+    await page.route(
+      (url) => url.pathname.endsWith('/api/v1/audit'),
+      (route) => route.fulfill({ status: 503, json: { code: 'service_unavailable' } }),
+      { times: 1 },
+    )
+    await openAdminPage(page, '稽核')
+    await expect(page.getByTestId('audit-users-error')).toBeVisible()
+    await expect(page.getByRole('button', { name: '匯出 CSV', exact: true })).toBeDisabled()
+    await expect(page.getByText('這段期間沒有符合條件的紀錄。', { exact: true })).toHaveCount(0)
+    await page.getByTestId('audit-retry').click()
+    const rows = page.locator('tbody tr')
+    await expect(rows.first()).toBeVisible()
+    await expect(page.getByRole('button', { name: '匯出 CSV', exact: true })).toBeEnabled()
+    // 重試選項不清空列表，也不改變已套用條件。
+    const summary = await page.getByTestId('audit-summary').textContent()
+    await page
+      .getByTestId('audit-users-error')
+      .getByRole('button', { name: '重試', exact: true })
+      .click()
+    await expect(page.getByTestId('audit-users-error')).toHaveCount(0)
+    await expect(
+      page
+        .getByLabel('使用者', { exact: true })
+        .locator('option', { hasText: fixture.user.username }),
+    ).toHaveCount(1)
+    await expect(page.getByTestId('audit-summary')).toHaveText(summary!)
+    const before = await rows.count()
+    // 之後的查詢失敗：保留上次成功的列表與條件並提示重試。
+    await page.route(
+      (url) => url.pathname.endsWith('/api/v1/audit'),
+      (route) => route.fulfill({ status: 503, json: { code: 'service_unavailable' } }),
+      { times: 1 },
+    )
+    await page.getByLabel('結果', { exact: true }).selectOption('Failure')
+    await page.getByRole('button', { name: '查詢', exact: true }).click()
+    await expect(page.getByTestId('audit-retry')).toBeVisible()
+    await expect(rows).toHaveCount(before)
+    await expect(page.getByTestId('audit-summary')).toHaveText(summary!)
+    await expect(page.getByTestId('audit-pending')).toBeVisible()
+    // 英文介面與 UTC 時區下摘要同樣依偏好呈現。
+    await page.goto(base + '/preferences')
+    await page.getByLabel('語言', { exact: true }).selectOption('en')
+    await page.getByLabel('Display time zone', { exact: true }).selectOption('UTC')
+    const applied = await nextList(page, () => page.goto(base + '/audit').then(() => undefined))
+    await expect(page.getByTestId('audit-applied')).toContainText(
+      await formatted(page, applied.get('to')!, 'UTC', 'en'),
+    )
+    await expect(page.getByTestId('audit-applied')).toContainText('Showing:')
   } finally {
     await fixture.context.dispose()
   }

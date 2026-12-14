@@ -106,8 +106,50 @@ test('admin resets password, disables and changes role', async ({ page }) => {
     await expect(
       row(page, fixture.user.username).getByRole('link', { name: '變更密碼', exact: true }),
     ).toHaveAttribute('href', base + '/security')
-    const reset = password + '-reset'
+    // 本人列沒有次要管理選單，不能從這裡重設自己的密碼或雙重驗證。
+    await expect(
+      row(page, fixture.user.username).getByRole('button', { name: /的更多操作$/ }),
+    ).toHaveCount(0)
+    // 編輯與登入裝置直接可見；重設收在具帳號名稱的次要選單。
+    const more = row(page, username).getByRole('button', {
+      name: `「${username}」的更多操作`,
+      exact: true,
+    })
+    await expect(
+      row(page, username).getByRole('button', { name: '編輯', exact: true }),
+    ).toBeVisible()
+    await expect(row(page, username).getByTestId('user-sessions')).toBeVisible()
+    await expect(
+      row(page, username).getByRole('button', { name: '重設密碼', exact: true }),
+    ).toBeHidden()
+    // 開啟重設表單時標題明示對象並聚焦新密碼欄；取消後清除敏感輸入並回焦選單鈕。
+    await more.click()
     await row(page, username).getByRole('button', { name: '重設密碼', exact: true }).click()
+    await expect(page.locator('.management-editor h2')).toHaveText('重設密碼：' + username)
+    await expect(page.getByLabel('新密碼', { exact: true })).toBeFocused()
+    await fillPrivate(page.getByLabel('新密碼', { exact: true }), 'short')
+    await page
+      .locator('.management-editor')
+      .getByRole('button', { name: '取消', exact: true })
+      .click()
+    await expect(page.locator('.management-editor')).toHaveCount(0)
+    await expect(more).toBeFocused()
+    await more.click()
+    await row(page, username).getByRole('button', { name: '重設密碼', exact: true }).click()
+    // 重新開啟時沒有殘留上一次輸入，只回傳布林避免把內容寫入report。
+    expect(
+      await page
+        .getByLabel('新密碼', { exact: true })
+        .evaluate((node) => (node as HTMLInputElement).value === ''),
+    ).toBe(true)
+    // 欄位驗證失敗由瀏覽器就近標示在該欄位，不送出請求。
+    await page.getByRole('button', { name: '確認重設', exact: true }).click()
+    expect(
+      await page
+        .getByLabel('新密碼', { exact: true })
+        .evaluate((node) => (node as HTMLInputElement).validity.valueMissing),
+    ).toBe(true)
+    const reset = password + '-reset'
     await fillPrivate(page.getByLabel('新密碼', { exact: true }), reset)
     await fillPrivate(
       page.getByTestId('reauth-proof').getByLabel('目前密碼', { exact: true }),
@@ -162,7 +204,8 @@ test('last admin cannot be disabled', async ({ page }) => {
       .locator('.management-editor')
       .getByRole('button', { name: '儲存', exact: true })
       .click()
-    await expect(page.getByRole('alert')).toContainText('最後一位')
+    // 伺服器拒絕就近顯示在表單內，而不是頁首。
+    await expect(page.getByTestId('user-form-error')).toContainText('最後一位')
     await page.reload()
     await expect(row(page, fixture.user.username)).toContainText('啟用中')
   } finally {

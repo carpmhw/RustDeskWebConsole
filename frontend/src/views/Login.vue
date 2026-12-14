@@ -51,10 +51,15 @@ function back(): void {
   code.value = ''
   error.value = null
 }
-// 切換第二因素輸入方式時清除原輸入。
-function selectMethod(value: 'totp' | 'recovery'): void {
+// 切換第二因素時清除舊碼與上一種方法的錯誤，DOM 更新後聚焦新輸入欄；送出中不得切換。
+// 只改本頁輸入方式，沿用同一張 MFA 票證，不重新登入。
+async function selectMethod(value: 'totp' | 'recovery'): Promise<void> {
+  if (busy.value) return
   method.value = value
   code.value = ''
+  error.value = null
+  await nextTick()
+  codeInput.value?.focus()
 }
 // 離開登入頁會取消未完成request，避免舊回應恢復敏感狀態。
 onBeforeUnmount(() => {
@@ -106,11 +111,17 @@ onBeforeUnmount(() => {
         /></template>
         <template v-else
           ><div class="choice-buttons">
-            <button type="button" :aria-pressed="method === 'totp'" @click="selectMethod('totp')">
+            <button
+              type="button"
+              :aria-pressed="method === 'totp'"
+              :disabled="busy"
+              @click="selectMethod('totp')"
+            >
               {{ t('totp') }}</button
             ><button
               type="button"
               :aria-pressed="method === 'recovery'"
+              :disabled="busy"
               @click="selectMethod('recovery')"
             >
               {{ t('recovery') }}
