@@ -207,6 +207,27 @@ export class AuthSession {
       return value
     }
   }
+  // 無人操作的背景讀取：沿用私有 access 與 epoch，但 401 不觸發 restore，避免輪詢延長登入；
+  // 錯誤原樣交給呼叫端決定停止或保留舊資料。只允許 GET，不帶 body 或 CSRF。
+  async backgroundRequest<T>(path: string, signal?: AbortSignal): Promise<T> {
+    if (!this.#access) throw new HttpError('unauthorized', 401)
+    const epoch = this.#epoch
+    try {
+      const value = await this.client.send<T>(
+        path,
+        'GET',
+        undefined,
+        this.#access,
+        undefined,
+        signal,
+      )
+      if (epoch !== this.#epoch) throw new HttpError('cancelled', 0)
+      return value
+    } catch (error) {
+      if (epoch !== this.#epoch) throw new HttpError('cancelled', 0)
+      throw error
+    }
+  }
   // Enrol 回應只交給短命 Security view，不保存於session。
   async enroll(password: string, signal?: AbortSignal): Promise<Enrollment> {
     const value = await this.request<Enrollment>(

@@ -48,6 +48,9 @@ export const useAuthStore = defineStore('auth', () => {
       signal?: AbortSignal,
       format: 'json' | 'text' = 'json',
     ) => session.request<T>(path, method, body, signal, format),
+    // 背景輪詢專用：401 不自動續期，避免無人操作時延長登入。
+    backgroundRequest: <T>(path: string, signal?: AbortSignal) =>
+      session.backgroundRequest<T>(path, signal),
     // 各action只呼叫RAM session，不使用持久化插件。
     restore: () => session.restore(),
     // 密碼只作為當次request參數，離頁時可取消傳輸。

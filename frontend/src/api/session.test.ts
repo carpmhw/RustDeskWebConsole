@@ -290,3 +290,64 @@ it('marks an idle logout and clears it after the next login', async () => {
   await session.restore(true)
   expect(session.state).toEqual({ phase: 'anonymous', user: null })
 })
+
+// 背景讀取遇401不得refresh續期，避免無人操作的輪詢延長登入；登入狀態保持原樣由使用者決定。
+it('does not refresh a background read after unauthorized', async () => {
+  const client = new HttpClient()
+  const spy = vi.spyOn(client, 'send').mockResolvedValueOnce(grant)
+  const session = new AuthSession(client)
+  await session.login('fixture', 'public-fixture-password')
+  spy.mockRejectedValueOnce(new HttpError('unauthorized', 401))
+  await expect(session.backgroundRequest('api/v1/connections')).rejects.toThrow('unauthorized')
+  expect(spy.mock.calls.some(([path]) => path.endsWith('/refresh') || path.endsWith('/csrf'))).toBe(
+    false,
+  )
+  expect(spy).toHaveBeenCalledTimes(2)
+  // 背景讀取只用GET與私有access，不帶body或CSRF。
+  expect(spy.mock.calls[1]?.slice(0, 5)).toEqual([
+    'api/v1/connections',
+    'GET',
+    undefined,
+    'public.access.token',
+    undefined,
+  ])
+})
+
+// 登出後晚到的背景結果被丟棄；未登入時不送出請求。
+it('discards a background read that completes after logout', async () => {
+  const client = new HttpClient()
+  let finish!: (value: unknown) => void
+  const delayed = new Promise((resolve) => {
+    finish = resolve
+  })
+  const spy = vi.spyOn(client, 'send').mockResolvedValueOnce(grant)
+  const session = new AuthSession(client)
+  await session.login('fixture', 'public-fixture-password')
+  spy.mockReturnValueOnce(delayed as Promise<never>)
+  const reading = session.backgroundRequest('api/v1/connections')
+  // 登出的遠端撤銷照常成功，只驗晚到的背景結果。
+  spy.mockImplementation(async (path) =>
+    path.endsWith('/csrf') ? { csrf_token: 'a'.repeat(43) } : undefined,
+  )
+  await session.logout()
+  finish({ items: [] })
+  await expect(reading).rejects.toThrow('cancelled')
+  const calls = spy.mock.calls.length
+  await expect(session.backgroundRequest('api/v1/connections')).rejects.toThrow('unauthorized')
+  expect(spy.mock.calls.length).toBe(calls)
+})
+
+// 一般互動請求仍保留401後refresh重試一次，不受背景讀取限制影響。
+it('keeps refreshing ordinary requests after unauthorized', async () => {
+  const client = new HttpClient()
+  const spy = vi.spyOn(client, 'send').mockResolvedValueOnce(grant)
+  const session = new AuthSession(client)
+  await session.login('fixture', 'public-fixture-password')
+  spy
+    .mockRejectedValueOnce(new HttpError('unauthorized', 401))
+    .mockResolvedValueOnce({ csrf_token: 'a'.repeat(43) })
+    .mockResolvedValueOnce(grant)
+    .mockResolvedValueOnce({ items: [] })
+  await expect(session.request('api/v1/connections')).resolves.toEqual({ items: [] })
+  expect(spy.mock.calls.some(([path]) => path.endsWith('/refresh'))).toBe(true)
+})
