@@ -309,6 +309,15 @@ test('composition strip stays inside a scrolled zoomed viewport near its corner'
   expect(strip.y + strip.height).toBeLessThanOrEqual(box.y + size.h)
 })
 
+// 工具列與透明感應區都不能覆蓋遠端視窗，否則最上緣的遠端控制項會無法點擊。
+async function expectUncoveredViewport(page: Page): Promise<void> {
+  const viewport = (await page.getByTestId('console-viewport').boundingBox())!
+  for (const id of ['console-toolbar-panel', 'console-toolbar-reveal']) {
+    const box = (await page.getByTestId(id).boundingBox())!
+    expect(box.y + box.height, id).toBeLessThanOrEqual(viewport.y)
+  }
+}
+
 // 專注模式浮動列：滑鼠移到頂端展開、離開收合；釘選後不自動收合。收合時仍保留展開與中斷入口。
 test('floating toolbar expands on hover and stays open when pinned', async ({ page }) => {
   await page.goto(fixture)
@@ -317,12 +326,14 @@ test('floating toolbar expands on hover and stays open when pinned', async ({ pa
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(page.getByTestId('console-zoom')).toBeHidden()
   await expect(page.getByTestId('console-end')).toBeVisible()
+  await expectUncoveredViewport(page)
   // 只移到畫面頂端感應條（遠離工具列水平位置）也能展開。
   const stage = (await page.getByTestId('console-stage').boundingBox())!
   const reveal = (await page.getByTestId('console-toolbar-reveal').boundingBox())!
   await page.mouse.move(stage.x + stage.width - 20, reveal.y + reveal.height / 2)
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await expect(page.getByTestId('console-zoom')).toBeVisible()
+  await expectUncoveredViewport(page)
   await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height - 20)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   // 釘選後指標離開仍維持展開；取消釘選才恢復自動收合。
@@ -331,6 +342,7 @@ test('floating toolbar expands on hover and stays open when pinned', async ({ pa
   await expect(page.getByTestId('console-toolbar-pin')).toHaveAttribute('aria-pressed', 'true')
   await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height - 20)
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expectUncoveredViewport(page)
   await page.getByTestId('console-toolbar-pin').click()
   await page.mouse.move(stage.x + stage.width / 2, stage.y + stage.height - 20)
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
@@ -369,6 +381,7 @@ test('fullscreen keeps end and idle warning reachable', async ({ page }) => {
   await expect(toggle).toHaveAttribute('aria-expanded', 'true')
   await page.getByTestId('console-toolbar-pin').click()
   await expect(page.getByTestId('console-zoom')).toBeVisible()
+  await expectUncoveredViewport(page)
   // 以畫面中心命中測試確認繼續按鈕最上層就是它本身。
   const covered = await page.getByTestId('public-warning-continue').evaluate((node) => {
     const rect = node.getBoundingClientRect()
