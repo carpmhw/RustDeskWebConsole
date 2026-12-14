@@ -125,10 +125,11 @@ public sealed class TargetService(AppDbContext database, SessionValidator sessio
         if (!string.IsNullOrWhiteSpace(q)) query = query.Where(target => target.Name.Contains(q) || target.RustDeskId.Contains(q) || target.Tags.Contains(q));
         if (group != null) query = query.Where(target => target.GroupName == group); return query;
     }
-    // 明確投影，password永遠不在DTO裡。
+    // 明確投影，password永遠不在DTO裡；is_favorite 只反映呼叫者本人的收藏。
     private async Task<object> ViewAsync(User actor, Target target, CancellationToken ct)
     {
         var rights = await policy.RightsAsync(actor, target, ct);
+        var favorite = await database.FavoriteTargets.AnyAsync(item => item.UserId == actor.Id && item.TargetId == target.Id, ct);
         return new
         {
             id = target.Id,
@@ -141,6 +142,7 @@ public sealed class TargetService(AppDbContext database, SessionValidator sessio
             created_by = target.CreatedBy,
             has_password = target.PasswordSecretId.HasValue,
             permissions = new { can_connect = rights.CanConnect, can_view_password = rights.CanViewPassword, can_edit = rights.CanEdit },
+            is_favorite = favorite,
             version = target.Version,
             created_at = target.CreatedAt,
             updated_at = target.UpdatedAt

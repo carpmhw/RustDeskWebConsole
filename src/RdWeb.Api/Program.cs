@@ -54,6 +54,7 @@ public partial class Program
         ConnectionAdminEndpoints.Map(app);
         ServerEndpoints.Map(app);
         TargetEndpoints.Map(app);
+        WorkspaceEndpoints.Map(app);
         ConnectionEndpoints.Map(app);
         if (app.Environment.IsDevelopment())
         {
