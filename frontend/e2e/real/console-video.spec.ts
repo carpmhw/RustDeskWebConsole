@@ -98,6 +98,7 @@ for (const transport of ['tcp', 'ws'] as const) {
       await expect
         .poll(async () => (await consolePage.getByTestId('console-viewport').boundingBox())!.height)
         .toBeGreaterThan(viewportHeight)
+      await consolePage.getByTestId('console-toolbar-toggle').click()
       await expect(consolePage.getByTestId('console-end')).toBeVisible()
       expect(await clockChanges(consolePage)).toBe(true)
       expect({ ...operations, ...resources }).toEqual(beforeFocus)

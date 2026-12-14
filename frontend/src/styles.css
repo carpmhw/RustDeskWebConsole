@@ -1431,7 +1431,6 @@ textarea {
   flex: 1;
   min-width: 0;
 }
-.console-toolbar-handle,
 .console-toolbar-essential {
   display: flex;
   align-items: center;
@@ -1440,43 +1439,69 @@ textarea {
 .console-toolbar-essential {
   margin-inline-start: auto;
 }
-.console-toolbar-handle button,
 .console-toolbar-essential button {
   min-height: var(--control-height-sm);
   padding: 0 var(--space-2);
 }
-/* 專注或全螢幕：狀態留在畫面上方獨立一列（閒置警告不被覆蓋），工具列浮在畫面頂端。 */
+.console-toolbar-dock {
+  min-width: 0;
+}
+/* 浮層只定位在遠端畫面那一格，不參與列高計算，也不遮住上方的閒置警告。 */
 .console-stage--floating {
+  position: relative;
   grid-template-rows: auto minmax(160px, 1fr);
 }
-.console-stage--floating > .console-workspace-status {
-  grid-row: 1;
+.console-stage--floating .console-toolbar-dock {
+  position: absolute;
+  grid-area: 2 / 1;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  pointer-events: none;
 }
-.console-stage--floating > .console-workspace-surface,
-.console-stage--floating > .console-workspace-toolbar,
-.console-stage--floating > .console-toolbar-reveal {
-  grid-row: 2;
-  grid-column: 1;
+.console-toolbar-handle {
+  order: 1;
+  pointer-events: auto;
+  flex: 0 0 2rem;
+  min-height: 3rem;
+  padding: 0;
+  border-radius: 0 var(--control-radius) var(--control-radius) 0;
+  background: var(--raised);
+  box-shadow: 0 2px 8px #0004;
 }
-.console-stage--floating > .console-workspace-toolbar {
-  z-index: 3;
-  align-self: start;
-  /* 靠起始側固定，收合前後展開鈕位置不變，指標不會因版面位移而誤觸懸停。 */
-  justify-self: start;
-  margin-inline-start: var(--space-1);
-  max-width: calc(100% - 16px); /* px-allow: 左右各 8px 留白 */
-  max-height: calc(100% - 16px); /* px-allow: 上下各 8px 留白，工具過長時捲動 */
-  margin-top: var(--space-1);
+.console-toolbar-handle[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.console-stage--floating .console-workspace-toolbar {
+  pointer-events: auto;
+  display: grid;
+  width: 16rem;
+  max-height: 100%;
   overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3);
+  gap: var(--space-3);
   border: 1px solid var(--line);
-  border-radius: var(--control-radius);
-  box-shadow: 0 4px 16px #0006;
+  border-radius: 0 var(--panel-radius) var(--panel-radius) 0;
+  box-shadow: 0 4px 16px #0005;
 }
-/* 頂端感應條讓滑鼠移到畫面上緣即可展開；位於工具列之下，不攔截畫面其他區域。 */
-.console-stage--floating > .console-toolbar-reveal {
-  z-index: 2;
-  align-self: start;
-  height: var(--space-1);
+.console-stage--floating :is(.console-toolbar, .console-toolgroup) {
+  flex-direction: column;
+  align-items: stretch;
+}
+.console-stage--floating .console-toolgroup + .console-toolgroup {
+  border-top: 1px solid var(--soft-line);
+  padding-top: var(--space-2);
+}
+.console-stage--floating .console-toolbar label:not(.check-label) {
+  justify-content: space-between;
+}
+.console-stage--floating .console-toolbar-essential {
+  margin: 0;
+}
+.console-stage--floating .console-toolbar-essential button {
+  width: 100%;
 }
 .console-workspace .console-toolbar {
   margin: 0;

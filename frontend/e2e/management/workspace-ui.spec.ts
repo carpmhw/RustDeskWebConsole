@@ -397,6 +397,7 @@ test('console chrome restores navigation without a remote attempt', async ({ pag
         (node) => node === document.querySelector('[data-testid="console-canvas"]'),
       ),
     ).toBe(true)
+    await page.getByTestId('console-toolbar-toggle').click()
     await expect(page.getByTestId('console-end')).toBeVisible()
     await page.getByRole('link', { name: '目標主機', exact: true }).click()
     await expect(page).toHaveURL(origin + base + '/targets')
@@ -460,6 +461,7 @@ test('console surface fills 1920x1080 and focus mode hides the footer', async ({
       (await page.getByRole('heading', { level: 1 }).boundingBox())!.width,
     ).toBeLessThanOrEqual(1)
     await expect(page.getByRole('link', { name: '目標主機', exact: true })).toBeVisible()
+    await page.getByTestId('console-toolbar-toggle').click()
     await expect(page.getByTestId('console-end')).toBeVisible()
     await expect
       .poll(async () => (await viewport.boundingBox())!.height)
