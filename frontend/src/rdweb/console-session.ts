@@ -49,12 +49,16 @@ export class ConsoleSession {
   private actor: AuthIdentity
   private retry: RetryController
   private closed = false
+  // 已回報首次呈現的嘗試識別；同一嘗試的媒體重設不再回報。
+  private presentedRevision: number | null = null
   // Main 串接 AuthSession 與 Host，不將 metadata／HTTP 搬至 Worker。
+  // presented 只在每次嘗試首次真正呈現畫面時呼叫一次，供個人最近連線使用，不影響連線流程。
   constructor(
     private readonly auth: SessionAuth,
     private readonly host: SessionHost,
     changed: (s: RetryState) => void,
     private readonly now: () => number,
+    private readonly presented?: (target: string) => void,
   ) {
     this.actor = identity(auth)
     this.retry = new RetryController(
@@ -154,6 +158,10 @@ export class ConsoleSession {
     if (this.closed || this.attempt?.revision !== revision) return
     this.isStreaming = value === 'streaming'
     this.retry.streaming(this.isStreaming)
+    if (this.isStreaming && this.presentedRevision !== revision) {
+      this.presentedRevision = revision
+      this.presented?.(this.targetId)
+    }
   }
   // activity必須為目前已驗 operation，靜止桌面TestDelay可提供健康證據。
   activity(revision: number, open = true): void {

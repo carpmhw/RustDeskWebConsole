@@ -360,6 +360,8 @@ test('console chrome restores navigation without a remote attempt', async ({ pag
     const path = new URL(route.request().url()).pathname
     if (
       path.includes('/api/v1/auth/') ||
+      // 登入後落在總覽會讀取本人工作區摘要；唯讀且不建立遠端連線。
+      (path.endsWith('/api/v1/me/workspace') && route.request().method() === 'GET') ||
       path.endsWith('/api/v1/health') ||
       path.endsWith('/api/v1/targets') ||
       path.endsWith('/api/v1/servers/available')
@@ -421,6 +423,8 @@ test('console surface fills 1920x1080 and focus mode hides the footer', async ({
     const path = new URL(route.request().url()).pathname
     if (
       path.includes('/api/v1/auth/') ||
+      // 登入後落在總覽會讀取本人工作區摘要；唯讀且不建立遠端連線。
+      (path.endsWith('/api/v1/me/workspace') && route.request().method() === 'GET') ||
       path.endsWith('/api/v1/health') ||
       path.endsWith('/api/v1/targets') ||
       path.endsWith('/api/v1/servers/available')

@@ -5,6 +5,7 @@ import { useAuthStore } from '../stores/auth'
 import { usePreferencesStore } from '../stores/preferences'
 import { formatTimestamp } from '../utils/dateTime'
 import { placePopover } from '../utils/popover'
+import { takePendingTargetSearch } from '../utils/targetSearch'
 import type { AvailableServer, TargetGroups, TargetPage, TargetRow } from '../api/management'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import TargetEditor from '../components/TargetEditor.vue'
@@ -42,6 +43,8 @@ const groupOptions = ref<string[]>([])
 const groupTruncated = ref(false)
 const groupFailed = ref(false)
 const filtersOpen = ref(false)
+// 正在送出的收藏切換，避免同一列連點造成交錯結果。
+const favoritePending = ref(new Set<string>())
 const controller = new AbortController()
 let alive = true
 let loadRevision = 0
@@ -155,6 +158,37 @@ function canReveal(row: TargetRow): boolean {
 // 連線入口依role ceiling與effective can_connect，票證不放新tab URL。
 function canConnect(row: TargetRow): boolean {
   return writer.value && row.permissions.can_connect === true
+}
+// 收藏只屬於本人帳號；伺服器成功後才改變本頁狀態，失敗只提示，不影響清單其他操作。
+async function toggleFavorite(row: TargetRow): Promise<void> {
+  if (favoritePending.value.has(row.id)) return
+  const next = !row.is_favorite
+  favoritePending.value.add(row.id)
+  error.value = null
+  try {
+    await auth.request(
+      'api/v1/me/workspace/favorites/' + row.id,
+      next ? 'PUT' : 'DELETE',
+      {},
+      controller.signal,
+    )
+    if (alive) row.is_favorite = next
+  } catch (failure) {
+    if (alive) error.value = auth.errorCode(failure)
+  } finally {
+    favoritePending.value.delete(row.id)
+  }
+}
+// 重新可見時重讀以反映其他裝置的收藏與權限變更；編輯、授權或顯示密碼對話框開啟時不打斷。
+function visibilityChanged(): void {
+  if (
+    document.visibilityState === 'visible' &&
+    !busy.value &&
+    !editing.value &&
+    !aclTarget.value &&
+    !revealTarget.value
+  )
+    void load()
 }
 // 列選單只在至少有一項獲准操作時出現，不呈現空選單。
 function hasMenu(row: TargetRow): boolean {
@@ -358,6 +392,13 @@ function serverName(id: string): string {
   return servers.value.find((server) => server.id === id)?.name ?? id
 }
 onMounted(() => {
+  // 總覽快速搜尋以一次性記憶體條件帶入，不出現在網址。
+  const initial = takePendingTargetSearch()
+  if (initial) {
+    q.value = initial
+    applied.value = { q: initial, group: '' }
+  }
+  document.addEventListener('visibilitychange', visibilityChanged)
   addEventListener('resize', closeMenus)
   addEventListener('scroll', dismissOnScroll, { capture: true, passive: true })
   void load()
@@ -369,6 +410,7 @@ onBeforeUnmount(() => {
   controller.abort()
   groupController?.abort()
   if (groupTimer) clearTimeout(groupTimer)
+  document.removeEventListener('visibilitychange', visibilityChanged)
   removeEventListener('resize', closeMenus)
   removeEventListener('scroll', dismissOnScroll, { capture: true })
   closeMenus()
@@ -579,6 +621,19 @@ onBeforeUnmount(() => {
                     rel="noopener noreferrer"
                     :aria-label="t('targetUI.connectNamed', { name: row.name })"
                     >{{ t('consoleUI.connect') }}</RouterLink
+                  ><button
+                    type="button"
+                    class="favorite-toggle"
+                    :aria-pressed="row.is_favorite"
+                    :aria-label="
+                      t(row.is_favorite ? 'targetUI.unfavoriteNamed' : 'targetUI.favoriteNamed', {
+                        name: row.name,
+                      })
+                    "
+                    :disabled="favoritePending.has(row.id)"
+                    @click="toggleFavorite(row)"
+                  >
+                    {{ row.is_favorite ? '★' : '☆' }}</button
                   ><button
                     v-if="hasMenu(row)"
                     type="button"

@@ -1623,3 +1623,61 @@ textarea {
 .console-toolbar input[type='checkbox'] {
   width: auto;
 }
+/* 總覽個人工作區：摘要數字、收藏與最近清單。 */
+.quick-search label {
+  font-weight: 600;
+}
+.workspace-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+  margin: 0;
+  border-top: 1px solid var(--soft-line);
+}
+.workspace-summary dt {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+}
+.workspace-summary dd {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+}
+.workspace-summary dd small {
+  display: block;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+}
+.workspace-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.workspace-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  padding: var(--space-1) 0;
+  border-top: 1px solid var(--soft-line);
+  min-width: 0;
+}
+.workspace-list li:first-child {
+  border-top: 0;
+}
+.workspace-list li > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-list small {
+  display: block;
+}
+kbd {
+  padding: 0 var(--space-half);
+  border: 1px solid var(--line);
+  border-radius: var(--space-half);
+  font: inherit;
+  font-size: var(--fs-xs);
+}

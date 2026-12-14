@@ -24,11 +24,13 @@ test('all non-streaming pages adapt to both locales themes and four widths', asy
     attempts++
     socket.close()
   })
-  // 只放行本管理矩陣需要的auth、health、server與target列表metadata。
+  // 只放行本管理矩陣需要的auth、health、server、target列表、本人工作區與作用中連線摘要metadata。
   await page.route('**/api/v1/**', async (route) => {
     const path = new URL(route.request().url()).pathname
     if (
       path.includes('/api/v1/auth/') ||
+      (path.endsWith('/api/v1/me/workspace') && route.request().method() === 'GET') ||
+      (path.endsWith('/api/v1/connections') && route.request().method() === 'GET') ||
       path.endsWith('/api/v1/health') ||
       path.endsWith('/api/v1/targets') ||
       path.endsWith('/api/v1/servers') ||
@@ -172,7 +174,8 @@ test('target list uses a compact list on narrow screens and a table on desktop',
         // 主要觸控目標至少44×44 CSS px。
         for (const target of [
           row.locator('.row-actions a'),
-          row.locator('.row-actions > button'),
+          row.locator('.row-actions > .favorite-toggle'),
+          row.locator('.row-actions > button[popovertarget]'),
           row.locator('.target-check'),
           row.locator('summary'),
           page.locator('.filter-toggle'),

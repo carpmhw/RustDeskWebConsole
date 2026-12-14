@@ -30,6 +30,7 @@ const row: TargetRow = {
   created_by: user.id,
   has_password: true,
   permissions: { can_connect: true, can_edit: false, can_view_password: false },
+  is_favorite: false,
   version: 1,
   created_at: '2026-10-11T00:00:00Z',
   updated_at: '2026-10-11T00:00:00Z',
@@ -91,14 +92,17 @@ function fixture() {
     // fake資源亦採當次handle收尾，不把label當native已回收。
     dispose: vi.fn(() => lives.at(-1)?.handle.cancel()),
   }
+  const presented: string[] = []
   const c = new ConsoleSession(
     auth,
     host,
     /* 只收安全retry摘要。 */ (s) => states.push(s),
     /* 正式clock在Task12注入。 */ () => now,
+    /* 只記錄回報的目標識別。 */ (target) => presented.push(target),
   )
   return {
     c,
+    presented,
     auth,
     host,
     lives,
@@ -331,5 +335,42 @@ it('hands the idle close code to the host before cancelling the attempt', async 
   expect(cancelled[0]).toBe(true)
   await f.time(60_000)
   expect(f.host.open).toHaveBeenCalledOnce()
+  f.c.dispose()
+})
+
+// 最近連線只在每次嘗試首次真正呈現畫面時回報一次：未呈現不回報，媒體重設再次進入 streaming 不重複，
+// 新的連線嘗試才會再回報；舊嘗試晚到的 phase 不得觸發。
+it('reports a presented target once per successful attempt', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  const first = f.lives[0]!.handle.revision
+  for (const phase of ['awaiting_ready', 'awaiting_login', 'awaiting_video'] as const)
+    f.c.phase(first, phase)
+  expect(f.presented).toEqual([])
+  f.c.phase(first, 'streaming')
+  expect(f.presented).toEqual([id])
+  f.c.phase(first, 'awaiting_video')
+  f.c.phase(first, 'streaming')
+  expect(f.presented).toEqual([id])
+  f.c.activity(first)
+  await f.end(0)
+  await f.time(2000)
+  const second = f.lives[1]!.handle.revision
+  f.c.phase(first, 'streaming')
+  expect(f.presented).toEqual([id])
+  f.c.phase(second, 'streaming')
+  expect(f.presented).toEqual([id, id])
+  f.c.dispose()
+})
+// 畫面呈現前就失敗或取消的嘗試不回報。
+it('does not report attempts that fail before presentation', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  f.c.phase(f.lives[0]!.handle.revision, 'awaiting_video')
+  await f.end(0, { cause: 'fatal', code: 'connection_failed' })
+  f.c.cancel()
+  expect(f.presented).toEqual([])
   f.c.dispose()
 })

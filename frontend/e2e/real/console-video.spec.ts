@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { resetStack } from '../management/helpers/fixtures'
+import { api, password, resetStack } from '../management/helpers/fixtures'
 import {
   prepareOfficialTarget,
   openOfficialConsole,
@@ -42,9 +42,31 @@ for (const transport of ['tcp', 'ws'] as const) {
     })
     const fixture = await prepareOfficialTarget(transport)
     try {
+      // 本人最近連線只以正式 API 讀取目標識別，不保存名稱或其他內容。
+      const token = (
+        await api<{ access_token: string }>(fixture.context, 'auth/login', 'POST', {
+          username: fixture.username,
+          password,
+        })
+      ).access_token
+      // 讀取本人最近連線的目標識別清單。
+      const recentIds = async (): Promise<string[]> =>
+        (
+          await api<{ recent: Array<{ id: string }> }>(
+            fixture.context,
+            'me/workspace',
+            'GET',
+            undefined,
+            token,
+          )
+        ).recent.map((item) => item.id)
+      expect(await recentIds()).toEqual([])
       const consolePage = await openOfficialConsole(page, fixture)
       await waitForClock(consolePage)
       await expect(consolePage.getByTestId('console-streaming')).toBeVisible()
+      // 真實首張畫面呈現後才產生最近紀錄，且同一目標只有一筆。
+      await expect.poll(recentIds).toEqual([fixture.targetId])
+      await expect(consolePage.getByTestId('console-recent-failed')).toHaveCount(0)
       // 「畫面已連線」只顯示一次：phase僅留給報讀器，可見提示不重複朗讀。
       await expect(consolePage.getByTestId('console-phase')).toHaveText('畫面已連線。')
       expect(

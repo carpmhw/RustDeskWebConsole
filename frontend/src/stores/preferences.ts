@@ -9,6 +9,7 @@ import {
   type ColorMode,
 } from '../utils/theme'
 import { readTimeZone, saveTimeZone } from '../utils/dateTime'
+import { readShowRecent, saveShowRecent } from '../utils/workspacePreferences'
 
 // 只存非敏感偏好，封鎖 localStorage 時由工具安全回退。
 export const usePreferencesStore = defineStore('preferences', () => {
@@ -21,6 +22,7 @@ export const usePreferencesStore = defineStore('preferences', () => {
   const colorMode = ref<ColorMode>(readColorMode(storage))
   const locale = ref<Locale>(readLocale(storage))
   const timeZone = ref(readTimeZone(storage, window.RDWEB_CONFIG?.defaultDisplayTimeZone))
+  const showRecent = ref(readShowRecent(storage))
   const media = window.matchMedia('(prefers-color-scheme: dark)')
   // 目前系統偏好，供「跟隨系統」選項顯示解析結果。
   const systemDark = ref(media.matches)
@@ -53,6 +55,11 @@ export const usePreferencesStore = defineStore('preferences', () => {
     saveTimeZone(storage, value)
     timeZone.value = value
   }
+  // 只切換此瀏覽器是否在總覽顯示最近連線，不影響帳號紀錄。
+  function setShowRecent(value: boolean): void {
+    showRecent.value = value
+    saveShowRecent(storage, value)
+  }
   media.addEventListener('change', applyTheme)
   // 其他分頁變更外觀時同步；key 為 null 代表儲存被整批清除，回到跟隨系統。
   window.addEventListener('storage', (event) => {
@@ -62,5 +69,15 @@ export const usePreferencesStore = defineStore('preferences', () => {
   })
   applyTheme()
   setLocale(locale.value)
-  return { colorMode, systemDark, locale, timeZone, setColorMode, setLocale, setTimeZone }
+  return {
+    colorMode,
+    systemDark,
+    locale,
+    timeZone,
+    showRecent,
+    setColorMode,
+    setLocale,
+    setTimeZone,
+    setShowRecent,
+  }
 })

@@ -283,7 +283,23 @@ function retryChanged(value: RetryState): void {
     error.value = null
   }
 }
-const session = new ConsoleSession(auth, host, retryChanged, now)
+// 最近連線回報有自己的取消範圍：離頁即中止，不與連線請求共用。
+const workspaceSync = new AbortController()
+const recentFailed = ref(false)
+// 首次呈現畫面後非阻斷回報本人最近連線；失敗只提示，不重連也不重送，帳號已切換則丟棄結果。
+function reportRecent(target: string): void {
+  const actor = auth.user?.id
+  void auth.request('api/v1/me/workspace/recent/' + target, 'POST', {}, workspaceSync.signal).then(
+    () => {
+      if (alive && auth.user?.id === actor) recentFailed.value = false
+    },
+    () => {
+      if (alive && auth.user?.id === actor && !workspaceSync.signal.aborted)
+        recentFailed.value = true
+    },
+  )
+}
+const session = new ConsoleSession(auth, host, retryChanged, now, reportRecent)
 // 只變CSS寬高保持pixel與remote解析度，未知選项不傳至protocol。
 function resize(): void {
   if (!canvas.value || !viewport.value || !summary.value) return
@@ -533,6 +549,7 @@ onBeforeUnmount(() => {
   for (const name of activityEvents)
     window.removeEventListener(name, localActivity, { capture: true })
   idleSettings.abort()
+  workspaceSync.abort()
 })
 </script>
 <template>
@@ -606,6 +623,9 @@ onBeforeUnmount(() => {
         ><span v-else data-testid="console-control-state">{{
           t('consoleUI.control.' + control)
         }}</span>
+      </p>
+      <p v-if="recentFailed" role="status" data-testid="console-recent-failed">
+        {{ t('consoleUI.recentFailed') }}
       </p>
       <p v-if="fullscreenUnavailable" role="status" data-testid="console-fullscreen-unavailable">
         {{ t('consoleUI.fullscreenUnavailable') }}
