@@ -409,6 +409,75 @@ test('backend trusts only the fixed web container address', () => {
   )
 })
 
+// 取出 compose 檔中指定服務的某個區塊（例如 healthcheck），以逐行文字比對契約。
+function serviceBlock(compose, service, key) {
+  const lines = compose.split('\n')
+  const start = lines.indexOf(`  ${service}:`)
+  assert.ok(start >= 0, `找不到服務 ${service}`)
+  const end = lines.findIndex((line, index) => index > start && /^ {2}\S/.test(line))
+  const body = lines.slice(start + 1, end < 0 ? undefined : end)
+  const from = body.indexOf(`    ${key}:`)
+  assert.ok(from >= 0, `${service} 缺少 ${key}`)
+  const rest = body.slice(from + 1)
+  const to = rest.findIndex((line) => !line.startsWith('      '))
+  return rest.slice(0, to < 0 ? undefined : to).map((line) => line.trim())
+}
+
+// 兩容器 backend 改用輕量探測、30 秒週期與 4 次門檻，逾時與啟動寬限不變；web 探測與等待條件維持原樣。
+test('prod backend uses the lightweight probe while web keeps its checks and dependency', () => {
+  const compose = readFileSync('deploy/prod/compose.yml', 'utf8')
+  assert.deepEqual(serviceBlock(compose, 'backend', 'healthcheck'), [
+    'test: [CMD, /usr/local/bin/rdweb-api-healthcheck]',
+    'interval: 30s',
+    'timeout: 5s',
+    'retries: 4',
+    'start_period: 10s',
+  ])
+  assert.deepEqual(serviceBlock(compose, 'web', 'healthcheck'), [
+    'test: [CMD, curl, --fail, --silent, --output, /dev/null, http://127.0.0.1:8080/]',
+    'interval: 10s',
+    'timeout: 5s',
+    'retries: 6',
+  ])
+  assert.deepEqual(serviceBlock(compose, 'web', 'depends_on'), [
+    'backend:',
+    'condition: service_healthy',
+  ])
+})
+
+// 單容器同樣改為 30 秒週期與 4 次門檻；仍經健康腳本同時檢查後端與 nginx，逾時與啟動寬限不變。
+test('single rdweb health check runs every 30s with four retries', () => {
+  assert.deepEqual(
+    serviceBlock(readFileSync('deploy/single/compose.yml', 'utf8'), 'rdweb', 'healthcheck'),
+    [
+      'test: [CMD, /usr/local/bin/rdweb-healthcheck.sh]',
+      'interval: 30s',
+      'timeout: 10s',
+      'retries: 4',
+      'start_period: 20s',
+    ],
+  )
+})
+
+// 兩份正式 Dockerfile 以同一個 digest 鎖定的 Go 映像與同一來源建置探測程式，只複製執行檔。
+test('both production images build the probe from the same source and pinned Go image', () => {
+  const stages = ['deploy/dev/Dockerfile.api', 'deploy/single/Dockerfile.single'].map((path) => {
+    const dockerfile = readFileSync(path, 'utf8')
+    const from = /^FROM --platform=\$BUILDPLATFORM (golang:\S+) AS healthcheck$/m.exec(dockerfile)
+    assert.ok(from, path)
+    assert.match(from[1], /@sha256:[0-9a-f]{64}$/, path)
+    assert.match(dockerfile, /^COPY deploy\/healthcheck\/ \.\/$/m, path)
+    assert.match(dockerfile, /CGO_ENABLED=0 /, path)
+    assert.match(
+      dockerfile,
+      /^COPY --from=healthcheck \/out\/rdweb-api-healthcheck \/usr\/local\/bin\/$/m,
+      path,
+    )
+    return from[1]
+  })
+  assert.equal(stages[0], stages[1], 'Go 建置映像不一致')
+})
+
 // 單容器資料 volume 同樣掛在映像預建、屬於 app 的 0700 目錄。
 test('single data volume mounts the app-owned directory created by the image', () => {
   const compose = readFileSync('deploy/single/compose.yml', 'utf8')

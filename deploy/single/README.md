@@ -106,6 +106,14 @@ alias rdweb-single='sudo docker compose -p rdweb-single -f /opt/rdweb/deploy/sin
 
 log 混合後端 JSON 與 nginx 錯誤訊息，後端時間預設 UTC。log 不含密碼、金鑰與票證。
 
+### 健康檢查
+
+- `rdweb` 每 30 秒執行 `/usr/local/bin/rdweb-healthcheck.sh`，連續 4 次失敗才判定 `unhealthy`；單次逾時 10 秒，啟動寬限 20 秒。每次先以 `/usr/local/bin/rdweb-api-healthcheck` 檢查後端（條件與兩容器版相同，不另外啟動 .NET），再以 curl 檢查本機 nginx（`127.0.0.1:8000`，略過代理），後端或 nginx 任一方失敗即整次失敗。
+- 容器啟動時，後端就緒前的等待仍使用 `dotnet /app/RdWeb.Api.dll healthcheck`，後端健康後才啟動 nginx。
+- 偵測與恢復時間，以及 `unhealthy` 不會自動重啟容器，都與兩容器版相同，見其 [〈健康檢查〉](../prod/README.md#健康檢查)。
+- 檢查內容寫在映像內的腳本，`compose.yml` 只決定週期與門檻，因此新舊版 `compose.yml` 與映像混用時仍能判定健康；但兩者都換成新版，才會同時用到新探測程式與 30 秒週期。`update.sh` 與回退步驟會一起切換兩者。
+- 手動檢查：`rdweb-single exec rdweb /usr/local/bin/rdweb-healthcheck.sh; echo $?` 執行與週期探測相同的檢查，`rdweb-single exec rdweb dotnet /app/RdWeb.Api.dll healthcheck; echo $?` 只檢查後端，結束碼 0 表示健康。
+
 ## 更新、備份、還原
 
 指令與行為和兩容器版相同，只是改用本目錄的腳本：

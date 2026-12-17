@@ -226,6 +226,14 @@ alias rdweb-compose='sudo docker compose -p rdweb -f /opt/rdweb/deploy/prod/comp
 
 log 為 JSON，預設時間為 UTC（`LOG_TIME_ZONE` 可改）。log 不含密碼、金鑰與票證。
 
+### 健康檢查
+
+- backend 每 30 秒執行映像內的 `/usr/local/bin/rdweb-api-healthcheck`，連續 4 次失敗才判定 `unhealthy`；單次逾時 5 秒，啟動寬限 10 秒。探測直接連容器內的 `/api/v1/health`，只有 HTTP 2xx、內容不超過 4096 位元組且 `status` 為 `ok` 才算成功；不經代理、不跟隨轉址、不輸出回應內容，也不另外啟動 .NET。
+- web 維持每 10 秒、連續 6 次失敗的檢查；web 只在 backend 首次健康後才啟動。
+- 故障偵測與恢復時間：後端開始故障到顯示 `unhealthy` 約需 90–120 秒，另加每次探測耗時；後端恢復後，最多約再等一個 30 秒週期加探測時間才轉回 `healthy`。`unhealthy` 只是狀態標示，Docker 不會因此自動重啟容器。
+- 手動檢查：`rdweb-compose ps` 看目前狀態；`rdweb-compose exec backend /usr/local/bin/rdweb-api-healthcheck; echo $?` 執行與週期探測相同的檢查，`rdweb-compose exec backend dotnet RdWeb.Api.dll healthcheck; echo $?` 執行原本的 .NET 檢查，結束碼 0 表示健康。
+- `compose.yml` 與映像必須同一版本：新版 `compose.yml` 會呼叫只存在於新版映像的探測程式，搭配舊映像時 backend 會一直不健康，web 也不會啟動。`update.sh` 會在同一次 `git checkout` 後重新建置，一般更新不需額外處理；回退時依下方〈更新〉的步驟換回舊版 checkout 並重新建置，讓 `compose.yml` 與映像一起回到舊版。
+
 ## 更新
 
 ```sh
@@ -325,6 +333,7 @@ rdweb-compose run --rm --no-deps \
 | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `docker compose` 提示 `請在 rdweb.conf 設定…` | 指令缺少 `--env-file /etc/rdweb/rdweb.conf`，或設定檔缺少該項。                                                                                                                         |
 | backend 一直不健康                            | `rdweb-compose logs backend`；常見原因為秘密檔不存在、權限或擁有者不是 1654、`APP_PUBLIC_URL` 與 `APP_BASE_PATH` 不一致。                                                               |
+| 更新或回退後 backend 不健康、log 正常         | `compose.yml` 與映像版本不一致（見〈健康檢查〉）；確認 checkout 版本後執行 `rdweb-compose build` 與 `rdweb-compose up -d --wait`。                                                      |
 | `應用儲存初始化失敗（database／permission）`  | 資料目錄（改放主機目錄時）擁有者不是 1654 或無法寫入，執行 `sudo chown -R 1654:1654 <目錄> && sudo chmod 0700 <目錄>`。`database／sqlite` 表示資料庫檔損毀或不是 SQLite，請以備份還原。 |
 | web 啟動即結束                                | `rdweb-compose logs web`；`OUTER_PROXY_ADDRESSES` 或 `APP_BASE_PATH` 格式不合法會直接拒絕啟動。                                                                                         |
 | 頁面空白或資源 404                            | 外層 nginx 的 `__BASE__` 與 `APP_BASE_PATH` 不一致，或根目錄部署未刪除「子路徑專用」行。                                                                                                |

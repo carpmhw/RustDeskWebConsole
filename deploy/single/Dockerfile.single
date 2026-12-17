@@ -13,6 +13,15 @@ RUN corepack pnpm install --frozen-lockfile
 COPY frontend/ ./
 RUN corepack pnpm build
 
+# 正式部署的後端健康探測（與 deploy/dev/Dockerfile.api 同一來源與建置映像）；只帶靜態執行檔進執行映像。
+FROM --platform=$BUILDPLATFORM golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f AS healthcheck
+ARG TARGETOS TARGETARCH TARGETVARIANT
+WORKDIR /source
+COPY deploy/healthcheck/ ./
+RUN go vet ./... && go test -count=1 ./... \
+  && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH GOARM=${TARGETVARIANT#v} \
+    go build -trimpath -ldflags='-s -w' -o /out/rdweb-api-healthcheck .
+
 # 只取官方可攜 .NET runtime；Debian 13 在 .NET 10 支援清單內，等同官方 tar 檔安裝方式。
 FROM mcr.microsoft.com/dotnet/aspnet:10.0@sha256:222759b391a1aaf241166672c8f99b2d4ada452e7b5319f3c6e8f265a37b5ad4 AS dotnet
 
@@ -31,6 +40,7 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/bin/dotnet \
   && chmod 700 /app/data
 WORKDIR /app
 COPY --from=backend /out ./
+COPY --from=healthcheck /out/rdweb-api-healthcheck /usr/local/bin/
 COPY --from=frontend /source/dist/ /usr/share/nginx/html/
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/nginx/html/
 COPY deploy/dev/nginx.conf.template deploy/dev/validate-outer-proxy.sh deploy/dev/render-gateway.sh /etc/rdweb/

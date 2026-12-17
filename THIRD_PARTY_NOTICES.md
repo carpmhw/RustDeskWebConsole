@@ -63,6 +63,42 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## 正式部署健康探測（Go 標準函式庫）
+
+2026-12-17 使用者核准以 Go 1.27.5 作為僅建置階段工具，兩份正式部署 Dockerfile 以官方 `golang:1.27.5-bookworm@sha256:d4287285014a0f2664e06158c254c19ac707abbdc2120e66cf6a5b6b6d29ed8f` 編譯 `deploy/healthcheck/`，只把靜態執行檔 `/usr/local/bin/rdweb-api-healthcheck` 複製進執行映像。程式只使用 Go 標準函式庫，未引入第三方模組；標準函式庫隨成品連入，授權為 BSD-3-Clause，來源 https://go.googlesource.com/go/+/refs/tags/go1.27.5 。探測程式本身沿用本專案 AGPL-3.0-or-later。建置映像中的 Debian 套件與 Go 工具鏈不進入執行映像。
+
+### Go 原始 LICENSE
+
+```text
+Copyright 2009 The Go Authors.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   * Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+   * Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer
+in the documentation and/or other materials provided with the
+distribution.
+   * Neither the name of Google LLC nor the names of its
+contributors may be used to endorse or promote products derived from
+this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
 ## M3-B1 前端協定套件
 
 TweetNaCl 1.0.3（Unlicense）為總計畫內瀏覽器加密套件。使用者另核准 protobufjs 8.8.0 minimal runtime 與 protobufjs-cli 2.7.0 建置工具（BSD-3-Clause），依鎖檔追蹤間接相依；CLI／reflection compiler 不加入browser runtime。靜態生成輸入來自上列pinned RustDesk／hbb_common，生成結果的來源標頭與AGPL授權保留。

@@ -177,6 +177,71 @@ test('docker stop shuts down both processes within the grace period', async () =
   assert.equal(Number(docker(['inspect', '-f', '{{.State.ExitCode}}', id]).stdout.trim()), 0)
 })
 
+// 對符合指令列的全部程序送出訊號（SIGSTOP 凍結、SIGCONT 恢復），用來製造「程序仍在但無回應」。
+function signalAll(id, pattern, signal) {
+  const targets = pids(id, pattern)
+  assert.ok(targets.length > 0, `找不到 ${pattern} 程序`)
+  assert.equal(docker(['exec', id, 'sh', '-c', `kill -${signal} ${targets.join(' ')}`]).status, 0)
+}
+
+// 週期探測改用不另啟 .NET 的靜態程式；啟動閘門與手動檢查仍保留 .NET healthcheck CLI。
+test('periodic health script uses the lightweight probe while the CLI stays available', async () => {
+  const id = start()
+  await waitFor(() => healthy(id), '服務未在時限內健康')
+  const script = docker(['exec', id, 'cat', '/usr/local/bin/rdweb-healthcheck.sh']).stdout
+  assert.match(script, /^\/usr\/local\/bin\/rdweb-api-healthcheck \|\| exit 1$/m)
+  const commands = script.split('\n').filter((line) => line.trim() && !line.startsWith('#'))
+  assert.ok(
+    commands.every((line) => !line.includes('dotnet')),
+    commands.join('\n'),
+  )
+  assert.equal(docker(['exec', id, '/usr/local/bin/rdweb-api-healthcheck']).status, 0)
+  assert.equal(docker(['exec', id, 'dotnet', '/app/RdWeb.Api.dll', 'healthcheck']).status, 0)
+  assert.match(
+    docker(['exec', id, 'cat', '/usr/local/bin/rdweb-entrypoint.sh']).stdout,
+    /^until dotnet \/app\/RdWeb\.Api\.dll healthcheck >\/dev\/null 2>&1; do$/m,
+  )
+  docker(['rm', '-f', id])
+})
+
+// 後端無回應而 nginx 正常，或 nginx 無回應而後端正常，整體探測都必須失敗；恢復後再次健康。
+test('health script fails when either the backend or nginx stops responding', async () => {
+  const id = start()
+  await waitFor(() => healthy(id), '服務未在時限內健康')
+
+  signalAll(id, backendPattern, 'STOP')
+  assert.equal(
+    docker([
+      'exec',
+      id,
+      'curl',
+      '--fail',
+      '--silent',
+      '--output',
+      '/dev/null',
+      '--max-time',
+      '5',
+      'http://127.0.0.1:8000/',
+    ]).status,
+    0,
+    '後端凍結時 nginx 靜態頁應仍可用',
+  )
+  assert.equal(healthy(id), false, '後端無回應時應判定不健康')
+  signalAll(id, backendPattern, 'CONT')
+  await waitFor(() => healthy(id), '後端恢復後未重新健康')
+
+  signalAll(id, "'nginx: '*", 'STOP')
+  assert.equal(
+    docker(['exec', id, '/usr/local/bin/rdweb-api-healthcheck']).status,
+    0,
+    '後端應仍健康',
+  )
+  assert.equal(healthy(id), false, 'nginx 無回應時應判定不健康')
+  signalAll(id, "'nginx: '*", 'CONT')
+  await waitFor(() => healthy(id), 'nginx 恢復後未重新健康')
+  docker(['rm', '-f', id])
+})
+
 // 後端存活但未健康時，nginx 不得啟動，對外 port 不提供服務。
 test('gateway stays closed while the backend is not healthy', async () => {
   // 指向不可達的 Redis，後端持續存活但健康檢查失敗，形成穩定的「未健康」狀態。
