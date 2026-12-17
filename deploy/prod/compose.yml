@@ -30,11 +30,13 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
+    # 映像內的靜態探測程式（deploy/healthcheck）判定條件同 healthcheck CLI，但不另啟 .NET；
+    # 30 秒×連續 4 次失敗才轉 unhealthy。手動檢查仍可用 docker compose exec backend dotnet RdWeb.Api.dll healthcheck。
     healthcheck:
-      test: [CMD, dotnet, RdWeb.Api.dll, healthcheck]
-      interval: 10s
+      test: [CMD, /usr/local/bin/rdweb-api-healthcheck]
+      interval: 30s
       timeout: 5s
-      retries: 12
+      retries: 4
       start_period: 10s
     networks: [rdweb]
   web:
