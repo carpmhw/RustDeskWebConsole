@@ -30,6 +30,7 @@ RustDesk Web Console 使用瀏覽器管理並連線至既有 RustDesk 受控端�
 
 - 帳密登入、TOTP 多因素驗證與備援碼；角色分為管理員、操作員、檢視者。
 - 首次登入須變更初始密碼；可檢視與登出登入中的裝置，閒置逾時（預設 60 分鐘）自動登出；單一管理員可用 `recover-admin` 救援。
+- 選用 Cloudflare Turnstile 登入保護（預設停用）：啟用後每次帳密登入都須先通過驗證，登入與雙重驗證在獨立登入頁完成，主控台不載入 Cloudflare 內容；設定見部署文件。
 
 **遠端連線**
 
@@ -62,6 +63,7 @@ RustDesk Web Console 使用瀏覽器管理並連線至既有 RustDesk 受控端�
 - 網頁閒置登出在下一次換發登入憑證時判斷，實際登出時間可能比設定晚最多約 15 分鐘；KV 使用記憶體時，後端重啟會遺失「遠端連線剛結束」的紀錄，剛結束長時間連線的人可能在重啟後被要求重新登入。
 - 閒置逾時由瀏覽器依本機鍵盤、滑鼠操作判斷，只用來回收無人使用的連線，不是資安控制；遭竄改的用戶端可以不遵守。單次連線時間上限與管理員強制中斷由伺服器執行。
 - Windows 的 Ctrl+Alt+Del 需要受控端系統允許服務送出 SAS（`SoftwareSASGeneration`）；本專案不修改 Windows 原則。
+- 啟用 Turnstile 時，新登入需要瀏覽器與後端都能連到 Cloudflare，服務中斷期間無法登入（既有工作階段不受影響）；登入頁與主控台是同源的不同文件，不是跨來源隔離，第三方腳本可接觸登入頁（含雙重驗證步驟）。
 
 ## 架構
 
@@ -116,14 +118,15 @@ docker compose -f deploy/dev/docker-compose.spikes.yml down
 
 ## 設定摘要
 
-| 變數                                                   | 用途                                                      |
-| ------------------------------------------------------ | --------------------------------------------------------- |
-| `APP_BASE_PATH`                                        | 應用程式子路徑，例如 `/rdweb`；須與反向代理設定一致。     |
-| `SECRET_KEY`、`VAULT_KEY`                              | 必填且彼此獨立的 Base64 隨機 32-byte 金鑰；沒有預設值。   |
-| `BOOTSTRAP_ADMIN_USERNAME`、`BOOTSTRAP_ADMIN_PASSWORD` | 建立首位管理員；密碼至少 12 個字元。                      |
-| `DATA_PATH`                                            | SQLite 資料庫路徑，預設 `data/app.db`。                   |
-| `REDIS_URL`                                            | 選用 Redis KV；未設定時使用行程內記憶體 KV。              |
-| `LOG_TIME_ZONE`                                        | JSON log 時區，預設 `UTC`；頁面預設時區為 `Asia/Taipei`。 |
+| 變數                                                   | 用途                                                                                |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `APP_BASE_PATH`                                        | 應用程式子路徑，例如 `/rdweb`；須與反向代理設定一致。                               |
+| `SECRET_KEY`、`VAULT_KEY`                              | 必填且彼此獨立的 Base64 隨機 32-byte 金鑰；沒有預設值。                             |
+| `BOOTSTRAP_ADMIN_USERNAME`、`BOOTSTRAP_ADMIN_PASSWORD` | 建立首位管理員；密碼至少 12 個字元。                                                |
+| `DATA_PATH`                                            | SQLite 資料庫路徑，預設 `data/app.db`。                                             |
+| `REDIS_URL`                                            | 選用 Redis KV；未設定時使用行程內記憶體 KV。                                        |
+| `LOG_TIME_ZONE`                                        | JSON log 時區，預設 `UTC`；頁面預設時區為 `Asia/Taipei`。                           |
+| `TURNSTILE_ENABLED` 與 `TURNSTILE_*`                   | 選用登入 Turnstile，預設停用；秘密以 `TURNSTILE_SECRET_KEY_FILE` 提供，見部署文件。 |
 
 金鑰與初始密碼請透過程序環境或正式的祕密管理機制注入，不要寫入 `.env`、命令列、Git 或日誌。若需要持久資料，請自行確保 SQLite 資料檔、金鑰和備份的安全保存；目前的 `deploy/dev` Compose 不提供正式部署與備份流程。
 

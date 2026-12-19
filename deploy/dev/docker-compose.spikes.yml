@@ -15,6 +15,12 @@ services:
       VAULT_KEY: ${VAULT_KEY:-}
       BOOTSTRAP_ADMIN_USERNAME: ${BOOTSTRAP_ADMIN_USERNAME:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+      # 開發用 Turnstile：預設停用；啟用時由程序環境提供公開設定與秘密（正式部署改用秘密檔）。
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:-}
+      TURNSTILE_EXPECTED_HOSTNAME: ${TURNSTILE_EXPECTED_HOSTNAME:-}
+      TURNSTILE_THEME: ${TURNSTILE_THEME:-auto}
+      TURNSTILE_SECRET_KEY: ${TURNSTILE_SECRET_KEY:-}
       TZ: UTC
     healthcheck:
       test: [CMD, dotnet, RdWeb.Api.dll, healthcheck]
@@ -30,6 +36,7 @@ services:
     environment:
       APP_BASE_PATH: ${APP_BASE_PATH:-/}
       DEFAULT_DISPLAY_TIME_ZONE: ${DEFAULT_DISPLAY_TIME_ZONE:-Asia/Taipei}
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
     depends_on:
       backend:
         condition: service_healthy

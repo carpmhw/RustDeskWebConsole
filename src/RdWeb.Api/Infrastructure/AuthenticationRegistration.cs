@@ -13,9 +13,13 @@ public static class AuthenticationRegistration
         services.Configure<Microsoft.AspNetCore.Routing.RouteHandlerOptions>(options => options.ThrowOnBadRequest = true);
         services.ConfigureHttpJsonOptions(options => options.SerializerOptions.UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow);
         services.AddSingleton(provider => AuthOptions.FromConfiguration(provider.GetRequiredService<IConfiguration>()));
+        services.AddSingleton(provider => TurnstileOptions.FromConfiguration(provider.GetRequiredService<IConfiguration>()));
         services.AddSingleton(provider => new Vault(provider.GetRequiredService<AuthOptions>().VaultKey, provider.GetRequiredService<AuthOptions>().VaultKeyVersion));
         services.AddSingleton<PasswordHasher>(); services.AddSingleton<TotpService>(); services.AddSingleton<TokenService>();
         services.AddSingleton<SessionValidator>(); services.AddSingleton<AuthMutationGate>(); services.AddSingleton<AuthRateLimiter>();
+        services.AddHttpClient(TurnstileVerifier.ClientName, client => { client.Timeout = Timeout.InfiniteTimeSpan; client.MaxResponseContentBufferSize = TurnstileVerifier.MaxResponseBytes; })
+            .ConfigurePrimaryHttpMessageHandler(TurnstileVerifier.CreateHandler).RemoveAllLoggers();
+        services.AddSingleton<TurnstileVerifier>();
         services.AddScoped<AuthService>();
         services.AddScoped<MfaService>();
         services.AddScoped<AdminService>();

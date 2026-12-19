@@ -1,5 +1,5 @@
 import { HttpClient, HttpError } from './client'
-import type { AuthState, SessionGrant, SessionUser, Enrollment } from './types'
+import type { AuthState, SessionGrant, SessionUser, Enrollment, LoginConfig } from './types'
 
 type Exclusive = <T>(operation: () => Promise<T>) => Promise<T>
 
@@ -35,6 +35,21 @@ function parseCodes(value: unknown): string[] {
   )
     throw new HttpError('service_unavailable', 503)
   return [...value] as string[]
+}
+
+// 只接受明列欄位；任何缺漏或型別不符都視為設定不可用，不能自行當作停用。
+function parseLoginConfig(value: unknown): LoginConfig {
+  const turnstile = (value as { turnstile?: Record<string, unknown> } | null)?.turnstile
+  if (turnstile?.enabled === false) return { enabled: false }
+  if (
+    turnstile?.enabled === true &&
+    typeof turnstile.site_key === 'string' &&
+    /^\S{1,256}$/.test(turnstile.site_key) &&
+    (turnstile.theme === 'auto' || turnstile.theme === 'light' || turnstile.theme === 'dark') &&
+    turnstile.action === 'login'
+  )
+    return { enabled: true, siteKey: turnstile.site_key, theme: turnstile.theme, action: 'login' }
+  throw new HttpError('login_config_unavailable', 503)
 }
 
 export class AuthSession {
@@ -116,15 +131,41 @@ export class AuthSession {
     })
     return this.#restoring
   }
-  // 帳密結果為 challenge 或完整 session，密碼不保存為成員。
-  async login(username: string, password: string, signal?: AbortSignal): Promise<void> {
+  // 匿名讀取登入設定；讀取失敗一律回報不可用，由畫面提供重新讀取，不自行降級。
+  async loginConfig(signal?: AbortSignal): Promise<LoginConfig> {
+    let value: unknown
+    try {
+      value = await this.client.send<unknown>(
+        'api/v1/auth/login-config',
+        'GET',
+        undefined,
+        undefined,
+        undefined,
+        signal,
+      )
+    } catch (error) {
+      if (error instanceof HttpError && error.code === 'cancelled') throw error
+      throw new HttpError('login_config_unavailable', 503)
+    }
+    return parseLoginConfig(value)
+  }
+  // 帳密結果為 challenge 或完整 session，密碼與驗證 token 只作為當次參數、不保存為成員；
+  // 未提供 token 時維持舊 payload，停用部署不受影響。
+  async login(
+    username: string,
+    password: string,
+    signal?: AbortSignal,
+    turnstileToken?: string,
+  ): Promise<void> {
     if (this.#logoutPending) await this.logout()
     const epoch = ++this.#epoch
     const result = await this.cookieOperation(epoch, () =>
       this.client.send<SessionGrant | { mfa_required: boolean; mfa_token: string }>(
         'api/v1/auth/login',
         'POST',
-        { username, password },
+        turnstileToken === undefined
+          ? { username, password }
+          : { username, password, turnstile_token: turnstileToken },
         undefined,
         undefined,
         signal,

@@ -544,3 +544,277 @@ test('security headers match the two-container deployment', async ({ request }) 
   expect(Object.values(headers).every((value) => value !== '')).toBe(true)
   expect(await securityHeaders(request)).toEqual(headers)
 })
+
+// 模擬 Turnstile：只在瀏覽器端以 page.route 提供，點擊後回呼假 token；後端 Siteverify 已被測試 override 指向回環而失敗。
+const fakeTurnstile = `(() => {
+  window.turnstile = {
+    render(el, opts) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.textContent = 'fake-turnstile'
+      button.dataset.fakeTurnstile = '1'
+      button.addEventListener('click', () => opts.callback('e2e-fake-token-' + Math.random().toString(36).slice(2)))
+      el.append(button)
+      return 'w1'
+    },
+    reset() {},
+    remove(id) { document.querySelector('[data-fake-turnstile]')?.remove() },
+  }
+})()`
+const turnstileOrigin = 'https://challenges.cloudflare.com'
+const isolationHeaders = [
+  'cross-origin-embedder-policy',
+  'cross-origin-opener-policy',
+  'cross-origin-resource-policy',
+]
+
+// 依是否啟用 Turnstile 重建本組部署；啟用時疊加正式 overlay，設定檔另存一份只多公開欄位的副本。
+function switchTurnstile(enabled: boolean): void {
+  const files = ['-f', join(repo, deployDir, 'compose.yml')]
+  let envFile = conf
+  if (enabled) {
+    envFile = join(work, 'turnstile.conf')
+    writeFileSync(
+      envFile,
+      readFileSync(conf, 'utf8') +
+        'TURNSTILE_ENABLED=true\nTURNSTILE_SITE_KEY=e2e-public-site-key\n' +
+        `TURNSTILE_EXPECTED_HOSTNAME=${new URL(origin).hostname}\n`,
+      { mode: 0o600 },
+    )
+    files.push('-f', join(repo, deployDir, 'compose.turnstile.yml'))
+  }
+  try {
+    execFileSync(
+      'docker',
+      [
+        'compose',
+        '-p',
+        project,
+        '--env-file',
+        envFile,
+        ...files,
+        '-f',
+        override,
+        'up',
+        '-d',
+        '--wait',
+        '--wait-timeout',
+        '120',
+        '--force-recreate',
+      ],
+      { stdio: ['ignore', 'pipe', 'pipe'] },
+    )
+  } catch {
+    throw new Error('Turnstile switch failed: ' + (enabled ? 'enable' : 'disable'))
+  }
+}
+
+// 讀取指定路徑的狀態、HTML 與安全標頭；CSP 以陣列保留，確認各層只有一個策略。
+async function documentHeaders(context: APIRequestContext, path: string) {
+  const response = await context.get(origin + base + path, { maxRedirects: 0 })
+  const all = response.headersArray()
+  const pick = (name: string) => all.filter((header) => header.name.toLowerCase() === name)
+  return {
+    status: response.status(),
+    body: await response.text(),
+    csp: pick('content-security-policy').map((header) => header.value),
+    others: Object.fromEntries(
+      comparedHeaders
+        .filter((name) => name !== 'content-security-policy')
+        .map((name) => [name, pick(name).map((header) => header.value)]),
+    ),
+    isolation: isolationHeaders.flatMap(pick),
+  }
+}
+
+// 以 script 標記判斷目前是登入文件或主控台文件。
+function documentKind(page: Page): Promise<string> {
+  return page.evaluate(() =>
+    document.querySelector('script[src*="assets/login-"]')
+      ? 'login'
+      : document.querySelector('script[src*="assets/index-"]')
+        ? 'console'
+        : 'unknown',
+  )
+}
+
+// 啟用 Turnstile 後的部署行為：登入文件 CSP 與路由、主控台維持原 CSP 且對 Cloudflare 零請求、
+// 驗證服務不可用時拒絕新登入、既有工作階段經登入文件交接、WebSocket 與遠端影像照常，最後回復停用。
+test('turnstile enabled keeps console isolated and recovers when disabled', async ({
+  browser,
+  request,
+}) => {
+  test.skip(stage !== 'matrix', '只在部署矩陣階段執行')
+  const paths = ['/', '/targets', '/login', '/api/v1/health']
+  const before: Record<string, Awaited<ReturnType<typeof documentHeaders>>> = {}
+  for (const path of paths) before[path] = await documentHeaders(request, path)
+  expect((await documentHeaders(request, '/login.html')).status).toBe(404)
+  const consoleCsp = before['/']!.csp
+  expect(consoleCsp).toHaveLength(1)
+  // API 回應另有後端自己的 CSP（既有行為），與自身基準比對；文件路徑都使用主控台 CSP。
+  for (const path of paths) {
+    if (!path.startsWith('/api/')) expect(before[path]!.csp).toEqual(consoleCsp)
+    expect(before[path]!.isolation).toEqual([])
+  }
+  expect(before['/login']!.body).toContain('assets/index-')
+
+  // 停用時建立目標並以瀏覽器登入，保存工作階段供啟用後交接。
+  const targetName = 'm4-turnstile-' + randomUUID().slice(0, 8)
+  const fixture = await createFixture('admin')
+  const signed = await browser.newContext()
+  const cloudflare: string[] = []
+  try {
+    await createTarget(fixture.context, fixture.admin.access_token, targetName)
+    await signed.route(turnstileOrigin + '/**', (route) => {
+      cloudflare.push(route.request().url())
+      return route.abort()
+    })
+    const page = await signed.newPage()
+    await loginUi(page, fixture.user.username)
+    await expect(page).not.toHaveURL(/\/login/)
+    expect(cloudflare).toEqual([])
+
+    switchTurnstile(true)
+    const secret = execFileSync('sudo', [
+      '-n',
+      'cat',
+      join(work, 'secrets', 'turnstile_secret_key'),
+    ]).toString('utf8')
+    expect(secret.length).toBeGreaterThan(20)
+
+    // 標頭：只有登入文件放寬 script-src／frame-src，其餘文件與 API 不變，各層皆無跨來源隔離標頭。
+    const expectedLogin = consoleCsp[0]!
+      .replace("script-src 'self';", `script-src 'self' ${turnstileOrigin};`)
+      .replace(
+        "img-src 'self' data:;",
+        `img-src 'self' data:; frame-src 'self' ${turnstileOrigin};`,
+      )
+    for (const path of paths) {
+      const after = await documentHeaders(request, path)
+      expect(after.status).toBe(200)
+      expect(after.isolation).toEqual([])
+      expect(after.others).toEqual(before[path]!.others)
+      expect(after.csp).toEqual(path === '/login' ? [expectedLogin] : before[path]!.csp)
+      expect(after.body.includes(secret)).toBe(false)
+    }
+    const loginDocument = await documentHeaders(request, '/login')
+    expect(loginDocument.body).toContain('assets/login-')
+    expect(loginDocument.body).not.toContain('assets/index-')
+    expect((await documentHeaders(request, '/login/')).body).toContain('assets/login-')
+    expect((await documentHeaders(request, '/login.html')).status).toBe(404)
+    const config = await documentHeaders(request, '/api/v1/auth/login-config')
+    expect(JSON.parse(config.body)).toEqual({
+      turnstile: {
+        enabled: true,
+        site_key: 'e2e-public-site-key',
+        theme: 'auto',
+        action: 'login',
+      },
+    })
+
+    // 交接：既有工作階段開登入頁不載入驗證元件，整頁切換到新主控台文件。
+    const navigations: string[] = []
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame()) navigations.push(new URL(frame.url()).pathname)
+    })
+    await page.goto(base + '/login?next=targets')
+    await page.waitForURL(origin + base + '/targets')
+    await page.locator('tbody tr').filter({ hasText: targetName }).waitFor()
+    expect(await documentKind(page)).toBe('console')
+    expect(navigations[0]).toBe(base + '/login')
+    expect(navigations.at(-1)).toBe(base + '/targets')
+    const fresh = await page.evaluate(() => ({
+      turnstile: typeof (window as { turnstile?: unknown }).turnstile,
+      iframes: document.querySelectorAll('iframe').length,
+      host: document.querySelectorAll('[data-testid="turnstile-host"]').length,
+    }))
+    expect(fresh).toEqual({ turnstile: 'undefined', iframes: 0, host: 0 })
+
+    // 既有 WebSocket 與遠端影像解碼在啟用模式照常。
+    const popup = signed.waitForEvent('page')
+    await page
+      .locator('tbody tr')
+      .filter({ hasText: targetName })
+      .getByRole('link', { name: /^連線到「/ })
+      .click()
+    const consolePage = await popup
+    await expect(consolePage.getByTestId('console-verified')).toBeVisible({ timeout: 45000 })
+    await waitForClock(consolePage)
+    await consolePage.getByTestId('console-end').click()
+    await expect(consolePage.getByTestId('console-phase')).toHaveText('連線已取消／關閉')
+    await consolePage.close()
+    expect(cloudflare).toEqual([])
+
+    // 登出：遠端撤銷後整頁前往登入文件。
+    await logoutUi(page)
+    await page.waitForURL((url) => url.pathname === base + '/login')
+    await expect.poll(() => documentKind(page)).toBe('login')
+    expect((await signed.cookies()).some((cookie) => cookie.name === 'rdweb_refresh')).toBe(false)
+
+    // 匿名深連結：整頁前往登入文件；驗證服務不可用時拒絕登入，不建立工作階段也不自動重送。
+    const anonymous = await browser.newContext()
+    try {
+      const requested: string[] = []
+      await anonymous.route(turnstileOrigin + '/**', (route) => {
+        requested.push(route.request().url())
+        return route.fulfill({ status: 200, contentType: 'text/javascript', body: fakeTurnstile })
+      })
+      const login = await anonymous.newPage()
+      await login.goto(base + '/targets')
+      await login.waitForURL((url) => url.pathname === base + '/login')
+      expect(new URL(login.url()).searchParams.get('next')).toBe('targets')
+      expect(await documentKind(login)).toBe('login')
+      await login.locator('[data-fake-turnstile]').click()
+      await login.getByLabel('帳號', { exact: true }).fill(fixture.user.username)
+      await fillPrivate(login.getByLabel('密碼', { exact: true }), password)
+      const attempt = login.waitForResponse((response) =>
+        response.url().endsWith('/api/v1/auth/login'),
+      )
+      await login.getByRole('button', { name: '登入', exact: true }).click()
+      const response = await attempt
+      expect(response.status()).toBe(503)
+      expect(((await response.json()) as { code: string }).code).toBe('turnstile_unavailable')
+      expect(Object.keys(response.request().postDataJSON() as object).sort()).toEqual([
+        'password',
+        'turnstile_token',
+        'username',
+      ])
+      await expect(login.getByRole('alert')).toContainText('驗證服務暫時無法使用')
+      expect(requested.map((url) => new URL(url).pathname)).toEqual(['/turnstile/v0/api.js'])
+      expect((await anonymous.cookies()).some((cookie) => cookie.name === 'rdweb_refresh')).toBe(
+        false,
+      )
+    } finally {
+      await anonymous.close()
+    }
+
+    // 容器環境、掛載與 log 不含秘密；web 不掛載 Turnstile 秘密。
+    const services = mode === 'single' ? ['rdweb'] : ['backend', 'web']
+    for (const service of services) {
+      const container = compose(['ps', '-q', service])
+      const inspected = execFileSync(
+        'docker',
+        ['inspect', '--format', '{{json .Config.Env}} {{json .Mounts}}', container],
+        { encoding: 'utf8' },
+      )
+      expect(inspected.includes(secret)).toBe(false)
+      if (service === 'web') expect(inspected.includes('turnstile_secret_key')).toBe(false)
+    }
+    const logs = compose(['logs', '--no-color', ...services])
+    expect(logs.includes(secret)).toBe(false)
+    expect(logs.includes('e2e-fake-token-')).toBe(false)
+  } finally {
+    await signed.close()
+    await fixture.context.dispose()
+    switchTurnstile(false)
+  }
+
+  // 回復停用：登入路由回到主控台文件與原 CSP。
+  for (const path of paths) {
+    const after = await documentHeaders(request, path)
+    expect(after.csp).toEqual(before[path]!.csp)
+    expect(after.others).toEqual(before[path]!.others)
+  }
+  expect((await documentHeaders(request, '/login')).body).toContain('assets/index-')
+  expect((await documentHeaders(request, '/login.html')).status).toBe(404)
+})

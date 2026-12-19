@@ -11,7 +11,7 @@ public static class AuthEndpoints
     public static void Map(WebApplication app)
     {
         var group = app.MapGroup("/api/v1/auth").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("auth-work");
-        group.MapPost("/login", LoginAsync); group.MapPost("/refresh", RefreshAsync); group.MapPost("/logout", LogoutAsync);
+        group.MapGet("/login-config", LoginConfig); group.MapPost("/login", LoginAsync); group.MapPost("/refresh", RefreshAsync); group.MapPost("/logout", LogoutAsync);
         group.MapGet("/csrf", CsrfAsync); group.MapGet("/me", MeAsync).RequireAuthorization();
         group.MapPost("/password", ChangePasswordAsync).RequireAuthorization();
         group.MapGet("/sessions", SessionsAsync).RequireAuthorization();
@@ -38,6 +38,11 @@ public static class AuthEndpoints
     // Cookie Path 尊重 subpath，Secure 依公開網址而非內部 proxy 連線。
     internal static CookieOptions CookieOptions(AppOptions app, DateTime? expiry = null) => new()
     { HttpOnly = true, SameSite = SameSiteMode.Strict, Secure = app.PublicUrl.Scheme == "https", Path = app.BasePath + "/api/v1/auth", Expires = expiry };
+
+    // 匿名登入設定只列明公開欄位；秘密與預期主機永不輸出，停用時只回開關。
+    private static IResult LoginConfig(TurnstileOptions turnstile) => turnstile.Enabled
+        ? Results.Ok(new { turnstile = new { enabled = true, site_key = turnstile.SiteKey, theme = turnstile.Theme, action = TurnstileOptions.Action } })
+        : Results.Ok(new { turnstile = new { enabled = false } });
 
     // 第一階段有 MFA 時只回 challenge，不發登入 cookie。
     private static async Task<IResult> LoginAsync(LoginRequest request, HttpContext http, AuthService auth, AppOptions app, CancellationToken cancellationToken)

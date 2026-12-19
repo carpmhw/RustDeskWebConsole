@@ -5,7 +5,8 @@ namespace RdWeb.Api.Endpoints;
 
 public sealed record LoginRequest(
     [property: Required, StringLength(128, MinimumLength = 3), RegularExpression("^ *[A-Za-z0-9._-]+ *$")] string Username,
-    [property: Required, StringLength(1024, MinimumLength = 12)] string Password);
+    [property: Required, StringLength(1024, MinimumLength = 12)] string Password,
+    [property: JsonPropertyName("turnstile_token")] string? TurnstileToken = null);
 public sealed record MfaRequest([property: Required, StringLength(43, MinimumLength = 43), JsonPropertyName("mfa_token")] string MfaToken,
     [property: Required, StringLength(64, MinimumLength = 6)] string Code);
 public sealed record ChangePasswordRequest(

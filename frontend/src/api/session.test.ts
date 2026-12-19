@@ -351,3 +351,102 @@ it('keeps refreshing ordinary requests after unauthorized', async () => {
   await expect(session.request('api/v1/connections')).resolves.toEqual({ items: [] })
   expect(spy.mock.calls.some(([path]) => path.endsWith('/refresh'))).toBe(true)
 })
+
+// 登入設定只接受明列的公開欄位；停用、啟用與損壞內容各自判定，不能把讀取失敗當成停用。
+it('parses the anonymous login configuration strictly', async () => {
+  const client = new HttpClient('/rdweb')
+  const spy = vi.spyOn(client, 'send')
+  const session = new AuthSession(client)
+  spy.mockResolvedValueOnce({ turnstile: { enabled: false } })
+  await expect(session.loginConfig()).resolves.toEqual({ enabled: false })
+  expect(spy.mock.calls[0]?.slice(0, 2)).toEqual(['api/v1/auth/login-config', 'GET'])
+  spy.mockResolvedValueOnce({
+    turnstile: {
+      enabled: true,
+      site_key: '1x00000000000000000000AA',
+      theme: 'dark',
+      action: 'login',
+    },
+  })
+  await expect(session.loginConfig()).resolves.toEqual({
+    enabled: true,
+    siteKey: '1x00000000000000000000AA',
+    theme: 'dark',
+    action: 'login',
+  })
+  for (const broken of [
+    null,
+    {},
+    { turnstile: { enabled: 'false' } },
+    { turnstile: { enabled: true, site_key: '', theme: 'auto', action: 'login' } },
+    { turnstile: { enabled: true, site_key: 'k', theme: 'blue', action: 'login' } },
+    { turnstile: { enabled: true, site_key: 'k', theme: 'auto', action: 'signup' } },
+    { turnstile: { enabled: true, theme: 'auto', action: 'login' } },
+  ]) {
+    spy.mockResolvedValueOnce(broken)
+    await expect(session.loginConfig()).rejects.toThrow('login_config_unavailable')
+  }
+  spy.mockRejectedValueOnce(new HttpError('network_error', 0))
+  await expect(session.loginConfig()).rejects.toThrow('login_config_unavailable')
+})
+
+// 設定與登入網址都只套用一次執行期前綴。
+it('applies the runtime base exactly once to configuration and login', async () => {
+  const calls: string[] = []
+  const fetcher = vi.fn(async (url: string | URL | Request) => {
+    calls.push(String(url))
+    return new Response(JSON.stringify({ turnstile: { enabled: false } }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }) as unknown as typeof fetch
+  const session = new AuthSession(new HttpClient('/rdweb', fetcher), (operation) => operation())
+  await session.loginConfig()
+  await session
+    .login('fixture', 'public-fixture-password', undefined, 'public-token')
+    .catch(() => {})
+  expect(calls).toEqual(['/rdweb/api/v1/auth/login-config', '/rdweb/api/v1/auth/login'])
+})
+
+// 驗證 token 只隨當次登入送出；未提供時維持舊 payload，後續 MFA 也不夾帶。
+it('sends the verification token only with the current login', async () => {
+  const client = new HttpClient()
+  const spy = vi.spyOn(client, 'send')
+  const session = new AuthSession(client, (operation) => operation())
+  spy.mockResolvedValueOnce(grant)
+  await session.login('fixture', 'public-fixture-password')
+  expect(spy.mock.calls[0]?.[2]).toEqual({
+    username: 'fixture',
+    password: 'public-fixture-password',
+  })
+  spy.mockResolvedValueOnce({ mfa_required: true, mfa_token: 'a'.repeat(43) })
+  await session.login('fixture', 'public-fixture-password', undefined, 'public-token')
+  expect(spy.mock.calls[1]?.[2]).toEqual({
+    username: 'fixture',
+    password: 'public-fixture-password',
+    turnstile_token: 'public-token',
+  })
+  spy.mockResolvedValueOnce(grant)
+  await session.verifyMfa('123456')
+  expect(JSON.stringify(spy.mock.calls[2]?.[2])).not.toContain('public-token')
+  expect(JSON.stringify(session.state)).not.toContain('public-token')
+})
+
+// 取消或已被新操作作廢的登入，晚到的成功回應不得恢復登入狀態。
+it('discards a login response that arrives after cancellation', async () => {
+  const client = new HttpClient()
+  let finish!: (value: unknown) => void
+  vi.spyOn(client, 'send').mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  const session = new AuthSession(client, (operation) => operation())
+  const pending = session.login('fixture', 'public-fixture-password', undefined, 'public-token')
+  await vi.waitFor(() => expect(client.send).toHaveBeenCalledTimes(1))
+  session.cancelMfa()
+  finish(grant)
+  await expect(pending).rejects.toThrow('cancelled')
+  expect(session.state.phase).toBe('anonymous')
+})

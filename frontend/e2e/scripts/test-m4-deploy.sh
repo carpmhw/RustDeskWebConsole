@@ -49,6 +49,9 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=127.0.0.1 \
 sudo -n sh deploy/prod/gen-secrets.sh --generate-password "$work/secrets" >/dev/null
 RDWEB_E2E_PASSWORD=$(sudo -n cat "$work/secrets/bootstrap_admin_password")
 RDWEB_E2E_USERNAME=e2e-admin
+# Turnstile 啟用演練用的隨機秘密：與正式文件相同擁有者與權限，只寫入本 runner 的秘密目錄，不輸出。
+sudo -n sh -c 'umask 077; head -c 32 /dev/urandom | base64 | tr -d "\n" > "$1"; chown 1654:1654 "$1"; chmod 0400 "$1"' \
+  sh "$work/secrets/turnstile_secret_key"
 sudo -n install -d -o 1654 -g 1654 -m 0700 "$work/data"
 
 RDWEB_CONF=$work/rdweb.conf

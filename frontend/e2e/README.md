@@ -52,6 +52,8 @@ node --test frontend/e2e/scripts/test-e2e-layout.mjs frontend/e2e/scripts/test-m
 - 測試產物仍留在既有忽略的 `frontend/test-results/`、`frontend/.cache/` 或根目錄 `artifacts/`，不與來源 fixture 混放。
 - Docker build context 為儲存庫根目錄；console overlay 搭配 `deploy/dev/docker-compose.spikes.yml` 使用，不改共用開發 stack。
 - 真實驗收維持禁止 trace、screenshot、video 與自動 DOM snapshot；不得保存憑證或真實剪貼簿內容。runner 只清理自己啟動的資源，預設保留 volumes。
+- 登入 Turnstile 預設停用，既有 runner 不需要其秘密或外網。後端 Siteverify 判讀由 xUnit 以注入的 HTTP handler 驗證；不得以官方測試金鑰或成功捷徑代替真實網域驗證，啟用時的瀏覽器流程只能使用模擬元件，並同樣禁止保存認證頁 trace 或畫面。
+- 兩個部署 runner 每組另以正式 overlay 切換為啟用、驗證後回復停用：runner 產生隨機秘密檔，測試 override 把後端的 `challenges.cloudflare.com` 指向容器回環，因此啟用時新登入固定得到 `turnstile_unavailable`，完整「驗證通過後登入」只能在獲准的真實測試網域驗證。此案例涵蓋登入文件與主控台的 CSP、無跨來源隔離標頭、既有工作階段經登入文件交接、主控台對 Cloudflare 零請求、WebSocket 與遠端影像、登出，以及容器環境、掛載與 log 不含秘密。
 
 ## CI 執行範圍
 

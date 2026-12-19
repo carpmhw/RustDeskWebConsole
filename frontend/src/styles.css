@@ -688,6 +688,22 @@ summary {
 .login-card {
   padding: var(--space-5) var(--space-5);
 }
+/* 登入安全驗證：為 Managed Widget 的固定高度預留空間，避免載入時版面跳動；窄螢幕允許內容縮放。 */
+.turnstile-field {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0;
+}
+.turnstile-host {
+  min-height: 65px; /* px-allow: Turnstile 元件固定高度 */
+  max-width: 100%;
+  overflow: hidden;
+}
+.turnstile-status {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
 .login-eyebrow {
   color: var(--accent);
   font-size: var(--fs-xs);
