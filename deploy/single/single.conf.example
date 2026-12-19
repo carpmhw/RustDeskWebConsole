@@ -26,3 +26,11 @@ DEFAULT_DISPLAY_TIME_ZONE=Asia/Taipei
 
 # 首次安裝以 compose.bootstrap.yml 建立的初始管理員帳號（密碼在秘密目錄）。
 BOOTSTRAP_ADMIN_USERNAME=admin
+
+# 登入 Cloudflare Turnstile（選用，預設停用）。啟用時改為 true，並疊加 compose.turnstile.yml（見部署文件）。
+# 秘密金鑰放在 RDWEB_SECRETS_DIR/turnstile_secret_key（0400、uid 1654），不可寫在此檔。
+TURNSTILE_ENABLED=false
+# Managed Widget 的公開 site key、登記的單一主機名稱（不含協定、埠或路徑）與主題（auto／light／dark）。
+#TURNSTILE_SITE_KEY=
+#TURNSTILE_EXPECTED_HOSTNAME=remote.example.com
+#TURNSTILE_THEME=auto

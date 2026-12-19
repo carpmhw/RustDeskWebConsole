@@ -21,6 +21,8 @@ services:
       VAULT_KEY_VERSION: ${VAULT_KEY_VERSION:-1}
       SECRET_KEY_FILE: /run/secrets/secret_key
       VAULT_KEY_FILE: /run/secrets/vault_key
+      # 登入 Turnstile 開關（後端與同容器 nginx 共用）；啟用時另疊加 compose.turnstile.yml 提供公開設定與秘密檔。
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
       TZ: UTC
     secrets: [secret_key, vault_key]
     ports:

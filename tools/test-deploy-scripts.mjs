@@ -513,3 +513,130 @@ test('single deployment uses its own config, project and subnet', () => {
   assert.match(example, /^RDWEB_SECRETS_DIR=\/etc\/rdweb\/secrets$/m)
   assert.doesNotMatch(example, /RDWEB_WEB_ADDRESS/)
 })
+
+const hasCompose = spawnSync('docker', ['compose', 'version'], { encoding: 'utf8' }).status === 0
+const turnstileVariants = [
+  { name: 'prod', dir: 'deploy/prod', backend: 'backend', web: 'web' },
+  { name: 'single', dir: 'deploy/single', backend: 'rdweb', web: null },
+]
+
+// 以隔離的 env-file 與暫存秘密目錄渲染 compose 設定；不啟動容器、不讀取宿主 rdweb 設定。
+function composeConfig(root, dir, overlay, settings) {
+  const secrets = join(root, 'secrets')
+  mkdirSync(secrets, { recursive: true })
+  const envFile = join(root, 'test.conf')
+  writeFileSync(
+    envFile,
+    Object.entries({
+      APP_PUBLIC_URL: 'https://remote.example.test/rdweb',
+      APP_BASE_PATH: '/rdweb',
+      OUTER_PROXY_ADDRESSES: '172.31.80.1',
+      RDWEB_SECRETS_DIR: secrets,
+      ...settings,
+    })
+      .map(([key, value]) => `${key}=${value}`)
+      .join('\n') + '\n',
+  )
+  const files = [join(dir, 'compose.yml'), ...(overlay ? [join(dir, 'compose.turnstile.yml')] : [])]
+  const result = spawnSync(
+    'docker',
+    [
+      'compose',
+      '-p',
+      'rdweb-turnstile-config-test',
+      ...files.flatMap((file) => ['-f', resolve(file)]),
+      '--env-file',
+      envFile,
+      'config',
+      '--format',
+      'json',
+    ],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME ?? root } },
+  )
+  return {
+    status: result.status,
+    stderr: result.stderr,
+    config: result.status === 0 ? JSON.parse(result.stdout) : null,
+  }
+}
+
+for (const v of turnstileVariants) {
+  // 停用為預設：不需 overlay 或秘密檔，後端與閘道的開關一致為 false，沒有任何 Turnstile 秘密掛載。
+  test(
+    `${v.name}: turnstile disabled needs no secret and keeps switches aligned`,
+    { skip: !hasCompose },
+    () => {
+      fixture((root) => {
+        const result = composeConfig(root, v.dir, false, {})
+        assert.equal(result.status, 0, result.stderr)
+        const services = result.config.services
+        assert.equal(services[v.backend].environment.TURNSTILE_ENABLED, 'false')
+        if (v.web) assert.equal(services[v.web].environment.TURNSTILE_ENABLED, 'false')
+        assert.ok(!JSON.stringify(result.config).includes('turnstile_secret_key'))
+      })
+    },
+  )
+
+  // 啟用 overlay：只有後端以 _FILE 取得唯讀秘密，公開欄位必填，web 容器不掛秘密，兩端開關一致。
+  test(
+    `${v.name}: turnstile overlay mounts the secret only for the backend`,
+    { skip: !hasCompose },
+    () => {
+      fixture((root) => {
+        const settings = {
+          TURNSTILE_ENABLED: 'true',
+          TURNSTILE_SITE_KEY: '1x00000000000000000000AA',
+          TURNSTILE_EXPECTED_HOSTNAME: 'remote.example.test',
+        }
+        const result = composeConfig(root, v.dir, true, settings)
+        assert.equal(result.status, 0, result.stderr)
+        const services = result.config.services
+        const backend = services[v.backend]
+        assert.equal(backend.environment.TURNSTILE_ENABLED, 'true')
+        assert.equal(backend.environment.TURNSTILE_SITE_KEY, settings.TURNSTILE_SITE_KEY)
+        assert.equal(
+          backend.environment.TURNSTILE_EXPECTED_HOSTNAME,
+          settings.TURNSTILE_EXPECTED_HOSTNAME,
+        )
+        assert.equal(backend.environment.TURNSTILE_THEME, 'auto')
+        assert.equal(
+          backend.environment.TURNSTILE_SECRET_KEY_FILE,
+          '/run/secrets/turnstile_secret_key',
+        )
+        assert.ok(!('TURNSTILE_SECRET_KEY' in backend.environment))
+        assert.deepEqual(backend.secrets.map((secret) => secret.source).sort(), [
+          'secret_key',
+          'turnstile_secret_key',
+          'vault_key',
+        ])
+        assert.equal(
+          result.config.secrets.turnstile_secret_key.file,
+          join(root, 'secrets', 'turnstile_secret_key'),
+        )
+        if (v.web) {
+          const web = services[v.web]
+          assert.equal(web.environment.TURNSTILE_ENABLED, 'true')
+          assert.equal(web.secrets, undefined)
+          assert.ok(!JSON.stringify(web).includes('TURNSTILE_SITE_KEY'))
+          assert.ok(!JSON.stringify(web).includes('turnstile_secret_key'))
+        }
+        const missing = composeConfig(root, v.dir, true, { TURNSTILE_ENABLED: 'true' })
+        assert.notEqual(missing.status, 0)
+      })
+    },
+  )
+
+  // compose 檔只引用秘密檔路徑，不以環境變數值、命令列或範例常值提供 Turnstile 秘密。
+  test(`${v.name}: turnstile secret never appears as an environment value`, () => {
+    for (const file of ['compose.yml', 'compose.turnstile.yml']) {
+      const text = readFileSync(join(v.dir, file), 'utf8')
+      assert.doesNotMatch(text, /TURNSTILE_SECRET_KEY:/, file)
+    }
+    const conf = readFileSync(
+      join(v.dir, v.name === 'prod' ? 'rdweb.conf.example' : 'single.conf.example'),
+      'utf8',
+    )
+    assert.doesNotMatch(conf, /TURNSTILE_SECRET/)
+    assert.match(conf, /^TURNSTILE_ENABLED=false$/m)
+  })
+}

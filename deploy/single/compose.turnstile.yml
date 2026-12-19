@@ -1,0 +1,16 @@
+# 啟用登入 Turnstile 的 overlay：與 compose.yml 一起使用，並在 single.conf 設定 TURNSTILE_ENABLED=true。
+# 透過 lib.sh 的 RDWEB_COMPOSE_EXTRA 疊加（絕對路徑），例如：
+#   sudo env RDWEB_COMPOSE_EXTRA=/opt/rdweb/deploy/single/compose.turnstile.yml sh update.sh <tag>
+# 秘密只以 Docker secrets 唯讀檔案提供給後端，不進環境變數值、映像或命令列。
+# 停用回復：把 TURNSTILE_ENABLED 改回 false、移除此 overlay 後重建受影響容器。
+services:
+  rdweb:
+    environment:
+      TURNSTILE_SITE_KEY: ${TURNSTILE_SITE_KEY:?請在 single.conf 設定 TURNSTILE_SITE_KEY}
+      TURNSTILE_EXPECTED_HOSTNAME: ${TURNSTILE_EXPECTED_HOSTNAME:?請在 single.conf 設定 TURNSTILE_EXPECTED_HOSTNAME}
+      TURNSTILE_THEME: ${TURNSTILE_THEME:-auto}
+      TURNSTILE_SECRET_KEY_FILE: /run/secrets/turnstile_secret_key
+    secrets: [secret_key, vault_key, turnstile_secret_key]
+secrets:
+  turnstile_secret_key:
+    file: ${RDWEB_SECRETS_DIR:-/etc/rdweb/secrets}/turnstile_secret_key

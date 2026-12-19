@@ -19,6 +19,8 @@ services:
       VAULT_KEY_VERSION: ${VAULT_KEY_VERSION:-1}
       SECRET_KEY_FILE: /run/secrets/secret_key
       VAULT_KEY_FILE: /run/secrets/vault_key
+      # 登入 Turnstile 開關需與 web 一致；啟用時另疊加 compose.turnstile.yml 提供公開設定與秘密檔。
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
       TZ: UTC
     secrets: [secret_key, vault_key]
     volumes:
@@ -49,6 +51,8 @@ services:
       DEFAULT_DISPLAY_TIME_ZONE: ${DEFAULT_DISPLAY_TIME_ZONE:-Asia/Taipei}
       # 外層 nginx 連入 web 時的來源位址／CIDR；只有這些來源的 X-Forwarded-For 會被採信。
       OUTER_PROXY_ADDRESSES: ${OUTER_PROXY_ADDRESSES:?請在 rdweb.conf 設定 OUTER_PROXY_ADDRESSES}
+      # 只決定 /login 是否改由獨立登入文件與其專屬 CSP 回應；web 不需要也不掛載任何 Turnstile 秘密。
+      TURNSTILE_ENABLED: ${TURNSTILE_ENABLED:-false}
     ports:
       - ${RDWEB_BIND:-127.0.0.1:8080}:8080
     # web 不設 read_only：entrypoint 於啟動時把 base path 寫入 index.html 與 config.js（與 dev 同一映像、已驗收行為），

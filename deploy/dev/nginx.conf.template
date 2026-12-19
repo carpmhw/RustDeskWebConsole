@@ -40,6 +40,7 @@ http {
       proxy_send_timeout 3600s;
       proxy_buffering off;
     }
+    ${LOGIN_LOCATIONS}
     location / {
       rewrite ^${BASE}(/.*)$ $1 break;
       try_files $uri $uri/ /index.html;
