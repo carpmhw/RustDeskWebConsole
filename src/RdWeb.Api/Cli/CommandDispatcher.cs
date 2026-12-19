@@ -7,7 +7,7 @@ public static class CommandDispatcher
     // null 代表繼續啟動 Web；未知 CLI 只回固定用法，不回顯輸入。
     public static async Task<int?> ExecuteAsync(string[] args)
     {
-        if (args.Any(argument => argument.TrimStart('-', '/').Split('=', 2)[0].ToUpperInvariant() is "BOOTSTRAP_ADMIN_PASSWORD" or "SECRET_KEY" or "VAULT_KEY" or "ROTATE_OLD_KEY" or "ROTATE_NEW_KEY" or "RECOVER_ADMIN_PASSWORD"))
+        if (args.Any(argument => argument.TrimStart('-', '/').Split('=', 2)[0].ToUpperInvariant() is "BOOTSTRAP_ADMIN_PASSWORD" or "SECRET_KEY" or "VAULT_KEY" or "ROTATE_OLD_KEY" or "ROTATE_NEW_KEY" or "RECOVER_ADMIN_PASSWORD" or "TURNSTILE_SECRET_KEY"))
         {
             Console.Error.WriteLine("敏感設定只能由環境提供，不能放在命令列。");
             return 2;

@@ -15,26 +15,40 @@ public static class SecretFileConfiguration
     {
         var values = new Dictionary<string, string?>();
         foreach (var name in SecretNames)
-        {
-            if (environment[name + "_FILE"] is not string path) continue;
-            if (environment.Contains(name)) throw new InvalidOperationException($"{name} 與 {name}_FILE 不可同時設定。");
-            byte[] bytes;
-            try
-            {
-                // 先檢查大小再讀取，避免誤指向大型檔案；IO 例外訊息含路徑，於此邊界轉為安全訊息。
-                if (new FileInfo(path).Length > MaxBytes) throw new InvalidOperationException($"{name}_FILE 無法使用。");
-                bytes = File.ReadAllBytes(path);
-            }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-            {
-                throw new InvalidOperationException($"{name}_FILE 無法使用。");
-            }
-            var value = Encoding.UTF8.GetString(bytes);
-            if (value.EndsWith("\r\n", StringComparison.Ordinal)) value = value[..^2];
-            else if (value.EndsWith('\n')) value = value[..^1];
-            if (value.Length == 0) throw new InvalidOperationException($"{name}_FILE 無法使用。");
-            values[name] = value;
-        }
+            if (Read(name, environment) is { } value) values[name] = value;
         return values.Count == 0 ? builder : builder.AddInMemoryCollection(values);
+    }
+
+    // Turnstile 秘密只供 Web 程序使用，因此不放進 CLI 也會呼叫的共用清單；
+    // 僅在程序環境明確啟用時才讀檔，停用部署即使殘留路徑也不要求檔案存在。
+    public static IConfigurationBuilder AddTurnstileSecretFile(this IConfigurationBuilder builder, IDictionary environment)
+    {
+        if (!TurnstileOptions.ParseEnabled(environment["TURNSTILE_ENABLED"] as string)) return builder;
+        return Read("TURNSTILE_SECRET_KEY", environment) is { } value
+            ? builder.AddInMemoryCollection(new Dictionary<string, string?> { ["TURNSTILE_SECRET_KEY"] = value })
+            : builder;
+    }
+
+    // 單一秘密檔的共用規則：與同名環境變數互斥、限制大小、只去除一個結尾換行、拒絕空內容。
+    private static string? Read(string name, IDictionary environment)
+    {
+        if (environment[name + "_FILE"] is not string path) return null;
+        if (environment.Contains(name)) throw new InvalidOperationException($"{name} 與 {name}_FILE 不可同時設定。");
+        byte[] bytes;
+        try
+        {
+            // 先檢查大小再讀取，避免誤指向大型檔案；IO 例外訊息含路徑，於此邊界轉為安全訊息。
+            if (new FileInfo(path).Length > MaxBytes) throw new InvalidOperationException($"{name}_FILE 無法使用。");
+            bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw new InvalidOperationException($"{name}_FILE 無法使用。");
+        }
+        var value = Encoding.UTF8.GetString(bytes);
+        if (value.EndsWith("\r\n", StringComparison.Ordinal)) value = value[..^2];
+        else if (value.EndsWith('\n')) value = value[..^1];
+        if (value.Length == 0) throw new InvalidOperationException($"{name}_FILE 無法使用。");
+        return value;
     }
 }

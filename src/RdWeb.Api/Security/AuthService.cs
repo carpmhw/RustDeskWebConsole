@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using RdWeb.Api.Configuration;
 using RdWeb.Api.Data;
 using RdWeb.Api.Data.Entities;
 using RdWeb.Api.Infrastructure;
@@ -12,7 +13,8 @@ namespace RdWeb.Api.Security;
 
 public sealed record MfaChallenge(Guid UserId, int AuthVersion, DateTime AuthenticatedAt);
 public sealed class AuthService(AppDbContext database, PasswordHasher hasher, TokenService tokens, SessionValidator sessions,
-    AuthRateLimiter limiter, IKvStore store, AuditWriter audits, TimeProvider clock, ActiveConnectionRegistry connections)
+    AuthRateLimiter limiter, IKvStore store, AuditWriter audits, TimeProvider clock, ActiveConnectionRegistry connections,
+    TurnstileOptions turnstile, TurnstileVerifier verifier)
 {
     private static readonly Lazy<Task<string>> DummyHash = new(() => new PasswordHasher().HashAsync("public-dummy-authentication-value"));
     public DateTime Now => clock.GetUtcNow().UtcDateTime;
@@ -20,11 +22,23 @@ public sealed class AuthService(AppDbContext database, PasswordHasher hasher, To
     // 啟動先暖機，避免第一個未知帳號多做一次 hash generation 形成冷啟動時序差異。
     public static Task WarmUpAsync() => DummyHash.Value;
 
-    // 未知／停用／鎖定帳號仍跑昂貴雜湊，帳密通過也不能繞過 MFA。
+    // 帳密登入的前置檢查，於取得認證寫入鎖之前執行，避免慢外呼序列化其他認證寫入。
+    // 先扣 IP 與帳號配額（每次請求各一次，停用 Turnstile 也檢查），啟用時再檢查 token 與 Siteverify；
+    // 驗證失敗只消耗請求配額，不動帳密失敗計數，稽核只留 Denied 分類。
+    public async Task PrecheckLoginAsync(string username, string? token, string ip, CancellationToken cancellationToken)
+    {
+        await limiter.CheckAsync(username.Trim().ToUpperInvariant(), ip, cancellationToken);
+        if (!turnstile.Enabled) return;
+        var outcome = string.IsNullOrWhiteSpace(token) || token.Length > 2048 ? TurnstileOutcome.Invalid : await verifier.VerifyAsync(token, cancellationToken);
+        if (outcome == TurnstileOutcome.Passed) return;
+        await AuditAsync(AuditAction.Login, AuditResult.Failure, null, AuditReason.Denied, ip, cancellationToken);
+        throw outcome == TurnstileOutcome.Invalid ? new AuthException("turnstile_invalid", 400) : new AuthException("turnstile_unavailable", 503);
+    }
+
+    // 未知／停用／鎖定帳號仍跑昂貴雜湊，帳密通過也不能繞過 MFA；限流已由 PrecheckLoginAsync 在鎖外完成。
     public async Task<object> LoginAsync(string username, string password, string ip, CancellationToken cancellationToken, string? userAgent = null)
     {
         var normalized = username.Trim().ToUpperInvariant();
-        await limiter.CheckAsync(normalized, ip, cancellationToken);
         var user = await database.Users.SingleOrDefaultAsync(user => user.NormalizedUsername == normalized, cancellationToken);
         var eligible = user != null && user.IsActive && !(user.LockedUntil > Now);
         var valid = await hasher.VerifyAsync(password, eligible ? user!.PasswordHash : await DummyHash.Value);
