@@ -201,6 +201,81 @@ web 容器只採信這裡列出的來源所送來的 `X-Forwarded-For`，藉此�
 
 設定錯誤時服務仍可使用，但稽核與限流看到的會是 nginx 的位址而非用戶端位址。
 
+## 登入 Cloudflare Turnstile（選用）
+
+預設停用。停用時不需要任何新設定或秘密檔，登入頁與主控台都不會連線 Cloudflare，離線或受限網路的部署不受影響。啟用後，每次帳密登入都必須先通過 Cloudflare Turnstile（免費方案的 Managed Widget），後端驗證通過才會檢查密碼；直接呼叫 API 也一樣，因此自行撰寫的登入腳本或舊版前端必須更新後才能在啟用後登入。
+
+### 前置條件
+
+- 在 Cloudflare 主控台建立 Turnstile Widget，模式選 **Managed**，Hostname 只登記使用者實際開啟的網域（`APP_PUBLIC_URL` 的主機名稱）。網域不需要使用 Cloudflare DNS 或 CDN。
+- 瀏覽器與 Docker 主機都要能以 HTTPS 連到 `https://challenges.cloudflare.com`：瀏覽器載入驗證元件，backend 呼叫固定的 Siteverify 端點。
+- 對外服務需為 HTTPS（`APP_PUBLIC_URL` 使用 `https://`）。
+
+### 設定欄位
+
+| 設定                          | 位置             | 說明                                                                                     |
+| ----------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
+| `TURNSTILE_ENABLED`           | `rdweb.conf`     | `true` 或 `false`（預設）；backend 與 web 共用，其他值會讓服務拒絕啟動。                 |
+| `TURNSTILE_SITE_KEY`          | `rdweb.conf`     | Widget 的 Site key，屬公開值，會出現在登入頁。                                           |
+| `TURNSTILE_EXPECTED_HOSTNAME` | `rdweb.conf`     | 單一主機名稱，不含協定、埠、路徑或萬用字元；驗證結果的主機不同（大小寫除外）即拒絕登入。 |
+| `TURNSTILE_THEME`             | `rdweb.conf`     | `auto`（預設）、`light` 或 `dark`。                                                      |
+| `turnstile_secret_key`        | 秘密目錄內的檔案 | Widget 的 Secret key；只以唯讀秘密檔掛給 backend，web 容器取不到。                       |
+
+Secret key 不可寫進 `rdweb.conf`、環境變數值或命令列。
+
+### 啟用
+
+1. 建立秘密檔。執行後貼上 Secret key 並按 Enter（輸入不會顯示）：
+
+   ```sh
+   sudo sh -c 'umask 077; stty -echo; IFS= read -r key; stty echo; printf "%s" "$key" > /etc/rdweb/secrets/turnstile_secret_key; chown 1654:1654 /etc/rdweb/secrets/turnstile_secret_key; chmod 0400 /etc/rdweb/secrets/turnstile_secret_key'
+   ```
+
+2. 編輯 `/etc/rdweb/rdweb.conf`：`TURNSTILE_ENABLED=true`，並填入 `TURNSTILE_SITE_KEY`、`TURNSTILE_EXPECTED_HOSTNAME`（必要時 `TURNSTILE_THEME`）。
+3. 疊加 `compose.turnstile.yml` 套用。之後的日常操作與更新也都要帶這個 overlay，建議改用下列別名：
+
+   ```sh
+   alias rdweb-compose='sudo docker compose -p rdweb -f /opt/rdweb/deploy/prod/compose.yml -f /opt/rdweb/deploy/prod/compose.turnstile.yml --env-file /etc/rdweb/rdweb.conf'
+   rdweb-compose up -d --wait
+   # backup.sh／restore.sh／update.sh 每次都以 RDWEB_COMPOSE_EXTRA 疊加同一檔案（已有其他覆寫檔時以空白分隔一併列出）
+   sudo env RDWEB_COMPOSE_EXTRA=/opt/rdweb/deploy/prod/compose.turnstile.yml sh /opt/rdweb/deploy/prod/update.sh <新 tag>
+   ```
+
+4. 以新的瀏覽器視窗開啟登入頁：密碼欄下方應出現安全驗證，完成驗證、帳密與雙重驗證後會整頁切換回主控台。
+
+設定不完整（缺值、主機格式錯誤、秘密檔不存在或擁有者不對）時 backend 會拒絕啟動，log 只指出欄位名稱。
+
+### 啟用後的行為與信任範圍
+
+- 只有帳密登入需要驗證；雙重驗證、refresh、改密碼、登出與已建立的工作階段及遠端連線都不需要，Cloudflare 故障也不會撤銷既有登入。
+- Cloudflare 判定無效、過期或重複使用時顯示「請重新完成安全驗證」；Siteverify 逾時（5 秒）、連不上或回應異常時顯示「驗證服務暫時無法使用，請稍後重試」並拒絕新登入，不會自動放行。驗證失敗也會計入既有的登入限流，但不計入帳號的密碼錯誤次數。
+- `/login` 改由獨立的登入文件回應，帳密與雙重驗證都在這份文件完成；只有這份文件的 CSP 允許 `https://challenges.cloudflare.com` 的腳本與 iframe。登入完成後整頁切換到主控台文件，主控台維持原 CSP，不載入或連線 Cloudflare。
+- 這是同源的兩份文件，不是跨來源隔離：Cloudflare 腳本在登入文件內可接觸登入表單、雙重驗證畫面與登入回應；進入雙重驗證時會移除元件，但無法撤銷已執行的程式。可接受此信任範圍再啟用。
+- 資料處理：瀏覽器端的 Turnstile 會把瀏覽器與互動訊號送往 Cloudflare；backend 只送出 Secret key 與一次性 token，不送使用者 IP、帳號或密碼。請依組織政策評估 Cloudflare 的隱私條款。
+- 外層 nginx 不可自行對 `/login` 加上另一個 `Content-Security-Policy`：瀏覽器會同時套用兩個策略，驗證元件會被擋下。
+
+### 輪替 Secret key
+
+在 Cloudflare 主控台輪替 Secret key 後，依〈啟用〉步驟 1 覆寫秘密檔（先 `sudo rm /etc/rdweb/secrets/turnstile_secret_key`），再 `rdweb-compose up -d --wait --force-recreate backend` 讓 backend 重新讀取。Site key 變更只需修改 `rdweb.conf` 後套用。
+
+### 疑難排解
+
+| 現象                                     | 檢查                                                                                                                           |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| backend 啟動失敗，log 提到 `TURNSTILE_…` | 對應欄位缺值或格式錯誤；啟用時忘了疊加 `compose.turnstile.yml`；秘密檔不存在、為空或擁有者不是 1654。                          |
+| 登入頁顯示「無法載入安全驗證」           | 瀏覽器或網路封鎖 `challenges.cloudflare.com`；外層代理對 `/login` 另加了 CSP。可按「重新驗證」重試。                           |
+| 一律顯示「請重新完成安全驗證」           | `TURNSTILE_EXPECTED_HOSTNAME` 與使用者開啟的網域不同，或 Widget 未登記該網域；Site key 與 Secret key 不屬於同一個 Widget。     |
+| 一律顯示「驗證服務暫時無法使用」         | Docker 主機連不到 `challenges.cloudflare.com`（防火牆、DNS）；Secret key 錯誤。`rdweb-compose logs backend` 只會顯示失敗分類。 |
+| 登入頁顯示「登入頁面設定不正確」         | web 與 backend 的 `TURNSTILE_ENABLED` 不一致，或外層代理改寫了 `/login` 路徑；確認兩者都以同一份 `rdweb.conf` 重建。           |
+
+### 停用與受限網路回復
+
+合法使用者普遍無法登入（例如 Cloudflare 中斷或網路政策封鎖）時：
+
+1. 必要時先把管理入口限制在受信任網路（外層 nginx 或防火牆）。
+2. 在 `rdweb.conf` 設 `TURNSTILE_ENABLED=false`，改回不含 overlay 的指令套用：`sudo docker compose -p rdweb -f /opt/rdweb/deploy/prod/compose.yml --env-file /etc/rdweb/rdweb.conf up -d --wait`（backend 與 web 會一起重建）。
+3. 以新的瀏覽器視窗確認登入頁沒有安全驗證、帳密與雙重驗證可正常使用。資料 volume、限流與雙重驗證設定都會保留；秘密檔可留待再次啟用。
+
 ## 新增 RustDesk 伺服器
 
 hbbs／hbbr 在另一台主機。以管理員登入後在「伺服器」頁新增：

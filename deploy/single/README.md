@@ -87,6 +87,22 @@
 
 子網固定只是為了讓 gateway 位址可預先設定；容器本身沒有固定位址。預設子網 `172.31.82.0/24` 與兩容器版的 `172.31.80.0/24` 錯開。
 
+## 登入 Cloudflare Turnstile（選用）
+
+預設停用。前置條件、欄位、行為與信任範圍、輪替、疑難排解及停用回復都與兩容器版相同，見其 [〈登入 Cloudflare Turnstile（選用）〉](../prod/README.md#登入-cloudflare-turnstile選用)。差異如下：
+
+- 設定寫在 `/etc/rdweb/single.conf`；同一容器內的後端與 nginx 共用 `TURNSTILE_ENABLED`，不會不一致。
+- 秘密檔同樣放在 `/etc/rdweb/secrets/turnstile_secret_key`，只以唯讀秘密檔掛給容器；nginx 的靜態根目錄只連結映像內的前端檔案，取不到秘密目錄。
+- overlay 為本目錄的 `compose.turnstile.yml`：
+
+  ```sh
+  alias rdweb-single='sudo docker compose -p rdweb-single -f /opt/rdweb/deploy/single/compose.yml -f /opt/rdweb/deploy/single/compose.turnstile.yml --env-file /etc/rdweb/single.conf'
+  rdweb-single up -d --wait
+  sudo env RDWEB_COMPOSE_EXTRA=/opt/rdweb/deploy/single/compose.turnstile.yml sh /opt/rdweb/deploy/single/update.sh <新 tag>
+  ```
+
+- 輪替 Secret key 後以 `rdweb-single up -d --wait --force-recreate rdweb` 重建；停用時改回不含 overlay 的指令 `sudo docker compose -p rdweb-single -f /opt/rdweb/deploy/single/compose.yml --env-file /etc/rdweb/single.conf up -d --wait`。
+
 ## 新增 RustDesk 伺服器
 
 與兩容器版相同，見 [〈新增 RustDesk 伺服器〉](../prod/README.md#新增-rustdesk-伺服器)。

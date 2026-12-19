@@ -52,6 +52,7 @@ node --test frontend/e2e/scripts/test-e2e-layout.mjs frontend/e2e/scripts/test-m
 - 測試產物仍留在既有忽略的 `frontend/test-results/`、`frontend/.cache/` 或根目錄 `artifacts/`，不與來源 fixture 混放。
 - Docker build context 為儲存庫根目錄；console overlay 搭配 `deploy/dev/docker-compose.spikes.yml` 使用，不改共用開發 stack。
 - 真實驗收維持禁止 trace、screenshot、video 與自動 DOM snapshot；不得保存憑證或真實剪貼簿內容。runner 只清理自己啟動的資源，預設保留 volumes。
+- 登入 Turnstile 預設停用，既有 runner 不需要其秘密或外網。後端 Siteverify 判讀由 xUnit 以注入的 HTTP handler 驗證；不得以官方測試金鑰或成功捷徑代替真實網域驗證，啟用時的瀏覽器流程只能使用模擬元件，並同樣禁止保存認證頁 trace 或畫面。
 
 ## CI 執行範圍
 
