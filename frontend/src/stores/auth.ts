@@ -17,16 +17,28 @@ export const useAuthStore = defineStore('auth', () => {
   const phase = computed(() => state.value.phase)
   // 因閒置被後端登出時為 idle，登入頁據以說明。
   const ended = computed(() => state.value.ended)
+  let loggingOut: Promise<void> | null = null
   // 登出失敗保留重試入口，即使本機已匿名。
   async function logout(): Promise<void> {
+    loggingOut = (async () => {
+      try {
+        await session.logout()
+        logoutPending.value = false
+        notice.value = null
+      } catch {
+        logoutPending.value = true
+        notice.value = 'logout_failed'
+      }
+    })()
     try {
-      await session.logout()
-      logoutPending.value = false
-      notice.value = null
-    } catch {
-      logoutPending.value = true
-      notice.value = 'logout_failed'
+      await loggingOut
+    } finally {
+      loggingOut = null
     }
+  }
+  // 整頁導覽會中斷進行中的遠端撤銷；離開文件前先等登出結果，避免伺服器工作階段殘留後被新文件還原。
+  function logoutSettled(): Promise<void> {
+    return loggingOut ?? Promise.resolve()
   }
   // 只取安全分類，不把HTTP body／錯誤message呈現給使用者。
   function errorCode(error: unknown): string {
@@ -39,6 +51,7 @@ export const useAuthStore = defineStore('auth', () => {
     notice,
     logoutPending,
     logout,
+    logoutSettled,
     errorCode,
     // 管理頁只使用authorized client，不暴露private access；文字模式供metadata匯出。
     request: <T>(
@@ -53,9 +66,11 @@ export const useAuthStore = defineStore('auth', () => {
       session.backgroundRequest<T>(path, signal),
     // 各action只呼叫RAM session，不使用持久化插件。
     restore: () => session.restore(),
-    // 密碼只作為當次request參數，離頁時可取消傳輸。
-    login: (username: string, password: string, signal?: AbortSignal) =>
-      session.login(username, password, signal),
+    // 匿名登入設定，失敗時由登入頁提供重新讀取。
+    loginConfig: (signal?: AbortSignal) => session.loginConfig(signal),
+    // 密碼與驗證 token 只作為當次request參數，離頁時可取消傳輸。
+    login: (username: string, password: string, signal?: AbortSignal, turnstileToken?: string) =>
+      session.login(username, password, signal, turnstileToken),
     // 第二步只傳code，不讓view取得票證。
     verifyMfa: (code: string) => session.verifyMfa(code),
     // 返回帳密或離頁時清除未完成的身分驗證。

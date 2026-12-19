@@ -2,6 +2,7 @@
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
+import { handoffFailed } from './router'
 import AppHeader from './components/AppHeader.vue'
 import { useAuthStore } from './stores/auth'
 const { t, te } = useI18n()
@@ -17,6 +18,10 @@ function setConsoleFocusMode(value: boolean): void {
     auth.phase === 'authenticated' &&
     !auth.user?.mfa_enrollment_required &&
     !auth.user?.password_change_required
+}
+// 交接失敗時由使用者手動重試，重新載入會重新確認身分與文件邊界。
+function reloadPage(): void {
+  window.location.reload()
 }
 // 任何路由／目標變更都恢復管理導覽，不留上一頁的專注外觀。
 watch(
@@ -60,7 +65,13 @@ watch(
   <p v-if="auth.notice" class="global-notice error-message" role="alert">
     {{ t(te('errors.' + auth.notice) ? 'errors.' + auth.notice : 'errors.service_unavailable') }}
   </p>
-  <p v-if="auth.phase === 'unknown'" class="loading" role="status">{{ t('restoring') }}</p>
+  <main v-if="handoffFailed" class="login-main">
+    <section class="card login-card" role="alert" data-testid="handoff-failed">
+      <p>{{ t('restoreFailed') }}</p>
+      <button type="button" class="primary full" @click="reloadPage">{{ t('reloadPage') }}</button>
+    </section>
+  </main>
+  <p v-else-if="auth.phase === 'unknown'" class="loading" role="status">{{ t('restoring') }}</p>
   <RouterView v-else v-slot="{ Component }">
     <component :is="Component" @focus-mode-change="setConsoleFocusMode" />
   </RouterView>

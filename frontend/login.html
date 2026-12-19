@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- 獨立登入文件：啟用 Turnstile 時由閘道對應到 /login，帳密與 MFA 都在此完成，登入後整頁切回主控台。 -->
+    <meta name="color-scheme" content="light dark" />
+    <base href="/" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <title>RustDesk Web Console</title>
+    <script src="./config.js"></script>
+    <script src="./theme.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="./src/login/main.ts"></script>
+  </body>
+</html>

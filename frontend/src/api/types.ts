@@ -17,6 +17,10 @@ export interface Enrollment {
   secret: string
   otpauth_uri: string
 }
+// 匿名登入設定：只含登入元件需要的公開值，秘密與預期主機不會出現在前端。
+export type LoginConfig =
+  | { enabled: false }
+  | { enabled: true; siteKey: string; theme: 'auto' | 'light' | 'dark'; action: 'login' }
 export type AuthPhase = 'unknown' | 'anonymous' | 'mfa' | 'authenticated'
 export interface AuthState {
   phase: AuthPhase

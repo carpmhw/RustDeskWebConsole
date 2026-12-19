@@ -84,3 +84,35 @@ it('translates every console failure code including access revocation', () => {
     'Access changed; the connection was closed',
   )
 })
+
+// 登入驗證的狀態、重試與錯誤提示在兩語系都要齊全，含規格指定的重試文案。
+it('provides login verification messages in both locales', () => {
+  expect(Object.keys(messages.en.turnstile).sort()).toEqual(
+    Object.keys(messages['zh-TW'].turnstile).sort(),
+  )
+  expect(messages['zh-TW'].errors).toMatchObject({
+    turnstile_invalid: '請重新完成安全驗證。',
+    turnstile_unavailable: '驗證服務暫時無法使用，請稍後重試。',
+  })
+  for (const locale of [messages['zh-TW'], messages.en]) {
+    for (const key of [
+      'turnstile_invalid',
+      'turnstile_unavailable',
+      'turnstile_required',
+      'login_config_unavailable',
+      'login_document_unavailable',
+    ])
+      expect(locale.errors).toHaveProperty(key)
+    for (const key of [
+      'loading',
+      'ready',
+      'verified',
+      'consumed',
+      'expired',
+      'error',
+      'unavailable',
+      'retry',
+    ])
+      expect(locale.turnstile).toHaveProperty(key)
+  }
+})
