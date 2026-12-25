@@ -149,6 +149,76 @@ public sealed class ConnectionEndpointsTests
         Assert.False(hbbs.Pending()); Assert.False(hbbr.Pending());
     }
 
+    // 配對失敗與Relay失敗對瀏覽器只呈現同一個固定碼，管理員與操作員相同；目標是否存在、離線或哪台伺服器故障都不得由此推知。
+    [Theory]
+    [InlineData("offline", "admin")]
+    [InlineData("offline", "operator")]
+    [InlineData("unknown-id", "admin")]
+    [InlineData("unknown-id", "operator")]
+    [InlineData("hbbs-closed", "admin")]
+    [InlineData("hbbs-closed", "operator")]
+    [InlineData("relay-refused", "admin")]
+    [InlineData("relay-refused", "operator")]
+    [InlineData("relay-closed", "admin")]
+    [InlineData("relay-closed", "operator")]
+    public async Task PairingAndRelayFailuresShareOneVisibleCode(string scenario, string role)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var hbbs = new TcpListener(IPAddress.Loopback, 0);
+        using var hbbr = new TcpListener(IPAddress.Loopback, 0);
+        hbbs.Start(); hbbr.Start();
+        using var signingKey = Key.Create(SignatureAlgorithm.Ed25519);
+        var setup = await ConnectionCoordinatorTests.CreateGrantAsync(hbbs, hbbr,
+            Convert.ToBase64String(signingKey.PublicKey.Export(KeyBlobFormat.RawPublicKey)));
+        await using var factory = setup.Factory;
+        if (role == "operator")
+        {
+            await using var db = await factory.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync(timeout.Token);
+            // 同一帳號仍是目標建立者，降為操作員後保有連線權限。
+            (await db.Users.SingleAsync(user => user.Id == setup.Grant.UserId, timeout.Token)).Role = role;
+            await db.SaveChangesAsync(timeout.Token);
+        }
+        var upstream = scenario switch
+        {
+            "offline" => RejectPunchHoleAsync(hbbs, PunchHoleResponse.Types.Failure.Offline, timeout.Token),
+            "unknown-id" => RejectPunchHoleAsync(hbbs, PunchHoleResponse.Types.Failure.IdNotExist, timeout.Token),
+            "hbbs-closed" => AcceptAndCloseAsync(hbbs, timeout.Token),
+            _ => ConnectionCoordinatorTests.ServeHbbsAsync(hbbs, signingKey, "123456789", "12345678-1234-4234-8234-123456789abc",
+                new(TaskCreationOptions.RunContinuationsAsynchronously), new(TaskCreationOptions.RunContinuationsAsynchronously), timeout.Token)
+        };
+        var relay = scenario == "relay-closed" ? AcceptAndCloseAsync(hbbr, timeout.Token) : Task.CompletedTask;
+        if (scenario == "relay-refused") hbbr.Stop();
+        using var client = await LoginExistingAdminAsync(factory);
+        var ticket = await IssueTicketAsync(client, setup.Grant.TargetId);
+        using var socket = await CreateWebSocketClient(factory, ticket, "http://localhost")
+            .ConnectAsync(new Uri($"ws://localhost/api/v1/targets/{setup.Grant.TargetId}/connect"), timeout.Token);
+
+        var error = await ReceiveFrameAsync(socket, timeout.Token);
+        Assert.Equal(WebSocketMessageType.Text, error.Type);
+        Assert.Equal("{\"type\":\"rdweb.error\",\"code\":\"connection_failed\"}", System.Text.Encoding.UTF8.GetString(error.Payload));
+        var close = await ReceiveFrameAsync(socket, timeout.Token);
+        Assert.Equal(WebSocketMessageType.Close, close.Type);
+        Assert.Equal(WebSocketCloseStatus.InternalServerError, socket.CloseStatus);
+        await Task.WhenAll(upstream, relay);
+    }
+
+    // hbbs讀到請求後以指定的固定失敗回覆，不帶任何自由文字。
+    private static async Task RejectPunchHoleAsync(TcpListener listener, PunchHoleResponse.Types.Failure failure, CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
+        var stream = client.GetStream();
+        _ = await RdWeb.Api.RustDesk.RustDeskByteStreamCodec.ReadControlFrameAsync(stream, cancellationToken);
+        await RdWeb.Api.RustDesk.RustDeskByteStreamCodec.WriteControlFrameAsync(stream,
+            new RendezvousMessage { PunchHoleResponse = new PunchHoleResponse { Failure = failure } }.ToByteArray(), cancellationToken);
+    }
+
+    // 收到首個請求後直接關閉，模擬服務接通但未完成配對。
+    private static async Task AcceptAndCloseAsync(TcpListener listener, CancellationToken cancellationToken)
+    {
+        using var client = await listener.AcceptTcpClientAsync(cancellationToken);
+        _ = await RdWeb.Api.RustDesk.RustDeskByteStreamCodec.ReadControlFrameAsync(client.GetStream(), cancellationToken);
+    }
+
     // Ticket API登入沿用正式Argon2id與JWT流程，不把access token寫入測試輸出。
     internal static async Task<HttpClient> LoginExistingAdminAsync(TestApplicationFactory factory)
     {

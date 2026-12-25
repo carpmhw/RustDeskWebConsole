@@ -26,9 +26,10 @@ export class CanvasRenderer implements RenderPort {
   #pending: { frame: VideoFrame; tag: FrameTag } | null = null
   #raf: number | null = null
   #context: CanvasRenderingContext2D
-  #timer: ReturnType<typeof setInterval>
+  #timer: ReturnType<typeof setInterval> | undefined
   #draws = 0
-  #fpsAt = performance.now()
+  #drawTotal = 0
+  #fpsAt = 0
   // Main唯一frame owner，context／排程可注入單元測試。
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -36,19 +37,11 @@ export class CanvasRenderer implements RenderPort {
     private readonly fail: (code: string) => void,
     private readonly schedule: (callback: FrameRequestCallback) => number = requestAnimationFrame,
     private readonly cancel: (id: number) => void = cancelAnimationFrame,
-    private readonly fps: (value: number) => void = () => {},
+    private readonly fps: (value: number, drawMs: number | null) => void = () => {},
   ) {
     const context = canvas.getContext('2d')
     if (!context) throw new Error('video_unsupported')
     this.#context = context
-    // 僅成功draw計數，不能把nativeoutput或WSreceived當FPS。
-    this.#timer = setInterval(() => {
-      const now = performance.now(),
-        elapsed = now - this.#fpsAt
-      this.fps(Math.round((this.#draws * 10000) / Math.max(elapsed, 1)) / 10)
-      this.#draws = 0
-      this.#fpsAt = now
-    }, 1000)
   }
   // 新generation清舊Canvas與pending；旧tag只能回drawn=false。
   setFormat(revision: number, generation: number, value: DisplayGeometry): void {
@@ -58,11 +51,26 @@ export class CanvasRenderer implements RenderPort {
     this.drop()
     this.#revision = revision
     this.#generation = generation
-    this.#draws = 0
-    this.#fpsAt = performance.now()
     this.#context.clearRect(0, 0, this.canvas.width, this.canvas.height)
     this.canvas.width = value.width
     this.canvas.height = value.height
+    // 每個世代從完整一秒的量測窗開始，避免把極短時間換算成過高FPS；有格式前不回報。
+    // 僅成功draw計數，不能把nativeoutput或WSreceived當FPS。
+    clearInterval(this.#timer)
+    this.#draws = 0
+    this.#drawTotal = 0
+    this.#fpsAt = performance.now()
+    this.#timer = setInterval(() => {
+      const now = performance.now(),
+        elapsed = now - this.#fpsAt
+      this.fps(
+        Math.round((this.#draws * 10000) / Math.max(elapsed, 1)) / 10,
+        this.#draws ? Math.round((this.#drawTotal * 10) / this.#draws) / 10 : null,
+      )
+      this.#draws = 0
+      this.#drawTotal = 0
+      this.#fpsAt = now
+    }, 1000)
   }
   // 只有一張在途，錯誤／過期影格先釋放而非留在Vue。
   accept(frame: VideoFrame, tag: FrameTag): void {
@@ -105,7 +113,9 @@ export class CanvasRenderer implements RenderPort {
           this.canvas.width = value.frame.displayWidth
         if (this.canvas.height !== value.frame.displayHeight)
           this.canvas.height = value.frame.displayHeight
+        const started = performance.now()
         this.#context.drawImage(value.frame, 0, 0, this.canvas.width, this.canvas.height)
+        this.#drawTotal += performance.now() - started
         this.#draws++
         drawn = true
       }

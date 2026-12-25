@@ -16,7 +16,12 @@ import { ClipboardDialog } from '../rdweb/clipboard-dialog'
 import { interactionClock } from '../rdweb/interaction-limits'
 import { IdleWatch, type IdleState } from '../rdweb/idle'
 import { controlState } from '../rdweb/control-state'
+import type { QualitySnapshot } from '../rdweb/session-quality'
+import type { MeterSample } from '../rdweb/media-meter'
+import { diagnose, type ConnectionDiagnosis } from '../rdweb/connection-diagnostics'
 import ConsoleWorkspace from '../components/ConsoleWorkspace.vue'
+import SessionQuality from '../components/SessionQuality.vue'
+import ConnectionDiagnostics from '../components/ConnectionDiagnostics.vue'
 defineOptions({ name: 'ConsoleView' })
 const emit = defineEmits<{ focusModeChange: [value: boolean] }>()
 const focusMode = ref(false)
@@ -26,6 +31,7 @@ const { t } = useI18n()
 const phase = ref<Phase>('connecting')
 const summary = ref<PeerVideo | null>(null)
 const stats = ref<MediaStats | null>(null)
+const meter = ref<MeterSample | null>(null)
 const name = ref('')
 const error = ref<FailureCode | null>(null)
 const issue = ref<OperationCode | null>(null)
@@ -45,6 +51,10 @@ const retryState = ref<RetryState>({ phase: 'idle', attempt: 0, enabled: true })
 const zoom = ref('fit')
 const quality = ref<Quality>('balanced')
 const fullscreenUnavailable = ref(false)
+// 連線資訊預設收合；展開狀態只在本頁，不寫入storage。
+const infoOpen = ref(false)
+// 只在操作以失敗告終時有值；重開、主動結束或登出時由連線擁有者清空。
+const diagnosis = ref<ConnectionDiagnosis | null>(null)
 let observer: ResizeObserver | null = null
 let ticker: ReturnType<typeof setInterval> | null = null
 // 閒置計時與 ticker 同源時鐘；設定載入前為 0（停用），不會提前結束連線。
@@ -177,6 +187,7 @@ function hostChanged(state: ConsoleState): void {
   phase.value = state.phase
   summary.value = state.peer ?? null
   stats.value = state.stats ?? null
+  meter.value = state.meter ?? null
   // 可重試原因只是attempt終態，最終提示交RetryState裁決；fatal／未知仍直接顯示。
   error.value =
     state.terminal?.cause === 'network' || state.terminal?.cause === 'temporary'
@@ -263,6 +274,7 @@ const clipboard = new ClipboardController(
 function retryChanged(value: RetryState): void {
   if (!alive) return
   retryState.value = { ...value }
+  diagnosis.value = session.diagnosis()
   name.value = session.targetName
   if (value.phase === 'waiting' || value.phase === 'exhausted' || value.phase === 'stopped') {
     dropInput()
@@ -271,6 +283,7 @@ function retryChanged(value: RetryState): void {
     socketOpen.value = false
     summary.value = null
     stats.value = null
+    meter.value = null
     if (value.phase === 'waiting') {
       phase.value = 'connecting'
       error.value = null
@@ -300,6 +313,10 @@ function reportRecent(target: string): void {
   )
 }
 const session = new ConsoleSession(auth, host, retryChanged, now, reportRecent)
+// 面板顯示時才讀取當次快照；不建立請求，也不影響連線。
+function readQuality(): QualitySnapshot {
+  return session.quality()
+}
 // 只變CSS寬高保持pixel與remote解析度，未知選项不傳至protocol。
 function resize(): void {
   if (!canvas.value || !viewport.value || !summary.value) return
@@ -331,6 +348,7 @@ function start(): void {
   clipboard.close()
   summary.value = null
   stats.value = null
+  meter.value = null
   error.value = null
   issue.value = null
   quality.value = 'balanced'
@@ -344,6 +362,8 @@ function start(): void {
   ) {
     phase.value = 'failed'
     error.value = window.isSecureContext ? 'connection_failed' : 'insecure_context'
+    // 尚未開始任何嘗試，沒有階段可確認。
+    diagnosis.value = diagnose('unknown', error.value, 0, new Date())
     return
   }
   session.setVisible(document.visibilityState !== 'hidden')
@@ -586,7 +606,9 @@ onBeforeUnmount(() => {
       <!-- FPS 每秒更新，明確關閉即時報讀；需要時由使用者自行瀏覽。 -->
       <p v-if="stats" data-testid="console-stats" aria-live="off">
         {{ stats.codec.toUpperCase() }} · {{ stats.width }}×{{ stats.height }} ·
-        {{ t('consoleUI.fps', { count: stats.fps }) }}
+        {{
+          stats.fps === null ? t('consoleUI.fpsPending') : t('consoleUI.fps', { count: stats.fps })
+        }}
       </p>
       <p
         v-if="
@@ -695,6 +717,15 @@ onBeforeUnmount(() => {
           <button type="button" data-testid="console-fullscreen" @click="enterFullscreen">
             {{ t('consoleUI.fullscreen') }}
           </button>
+          <button
+            type="button"
+            data-testid="console-info-toggle"
+            aria-controls="console-info-panel"
+            :aria-expanded="infoOpen"
+            @click="infoOpen = !infoOpen"
+          >
+            {{ t('consoleUI.info.title') }}
+          </button>
         </div>
         <div
           v-if="inputState?.platform === 'windows'"
@@ -746,6 +777,15 @@ onBeforeUnmount(() => {
         spellcheck="false"
       ></textarea>
     </section>
+    <!-- 疊在畫面上而不參與排版，收合即卸載並停止計時。 -->
+    <SessionQuality
+      v-if="infoOpen"
+      :read="readQuality"
+      :stats="stats"
+      :meter="meter"
+      :quality="quality"
+      :active="phase !== 'failed' && phase !== 'closed'"
+    />
     <dialog
       ref="clipboardDialog"
       class="management-dialog"
@@ -796,7 +836,8 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </dialog>
-    <div v-if="phase === 'failed' || phase === 'closed'" class="button-row">
+    <ConnectionDiagnostics v-if="diagnosis" :diagnosis="diagnosis" @retry="start" />
+    <div v-else-if="phase === 'failed' || phase === 'closed'" class="button-row">
       <button type="button" class="primary" data-testid="console-retry" @click="start">
         {{ t('consoleUI.retry') }}
       </button>

@@ -414,3 +414,347 @@ test.describe('touch', () => {
     await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   })
 })
+
+// 收合狀態由公開fixture的開關控制；面板內容只讀公開固定值，沒有真連線。
+async function openInfo(page: Page): Promise<void> {
+  const toggle = page.getByTestId('console-info-toggle')
+  await toggle.focus()
+  await page.keyboard.press('Enter')
+  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await expect(page.getByTestId('console-info')).toBeVisible()
+}
+
+for (const mode of ['normal', 'focus', 'fullscreen'] as const) {
+  // 三種模式都能以鍵盤開關資訊；遠端幾何與座標不變，按鍵不送往遠端，焦點留在開關。
+  test(`session information keeps remote geometry and focus: ${mode}`, async ({ page }) => {
+    await page.goto(fixture)
+    if (mode === 'focus') await page.getByTestId('console-focus-mode').click()
+    if (mode === 'fullscreen') {
+      await page.getByTestId('console-fullscreen').click()
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true)
+    }
+    await center(page)
+    if (mode !== 'normal') await page.getByTestId('console-toolbar-toggle').click()
+    const before = await state(page)
+    const view = await page.getByTestId('console-viewport').boundingBox()
+    const screen = await page.getByTestId('console-canvas').boundingBox()
+    await openInfo(page)
+    await expect(page.getByTestId('console-info-toggle')).toBeFocused()
+    expect(await page.getByTestId('console-viewport').boundingBox()).toEqual(view)
+    expect(await page.getByTestId('console-canvas').boundingBox()).toEqual(screen)
+    expect((await state(page)).keys).toBe(before.keys)
+    // 收合懸浮工具列後面板仍留在畫面上，操作遠端時可持續查看。
+    if (mode !== 'normal') await page.getByTestId('console-toolbar-toggle').click()
+    await expect(page.getByTestId('console-info')).toBeVisible()
+    await center(page)
+    if (mode !== 'normal') await page.getByTestId('console-toolbar-toggle').click()
+    await page.getByTestId('console-info-toggle').focus()
+    await page.keyboard.press('Space')
+    await expect(page.getByTestId('console-info')).toHaveCount(0)
+    await expect(page.getByTestId('console-info-toggle')).toBeFocused()
+    expect((await state(page)).keys).toBe(before.keys)
+    expect((await state(page)).issues).toBe(0)
+    await page.getByTestId('console-end').click()
+    expect((await state(page)).ended).toBe(true)
+  })
+}
+
+// 等待、量測中、實際0與重試各有不同文字，舊影像數值在重試時清除，歷時與次數延續。
+test('session information separates pending, measured and retried values', async ({ page }) => {
+  await page.goto(fixture + '&info')
+  await openInfo(page)
+  const value = (id: string) => page.getByTestId(`console-info-${id}`)
+  await expect(value('first-frame')).toHaveText('等待中')
+  const advanced = ['traffic', 'decode', 'draw', 'dropped', 'queue']
+  for (const id of ['codec', 'resolution', 'fps', ...advanced])
+    await expect(value(id)).toHaveText('無資料')
+  await expect(value('retries')).toHaveText('0 次')
+  await expect(value('reason')).toHaveText('無')
+  await expect(value('quality')).toHaveText('平衡')
+  await page.getByTestId('public-frame').click()
+  await expect(value('first-frame')).toHaveText(/^\d+\.\d 秒$/)
+  await expect(value('codec')).toHaveText('VP9')
+  await expect(value('resolution')).toHaveText('320×240')
+  await expect(value('fps')).toHaveText('量測中')
+  await page.getByTestId('public-fps').click()
+  await expect(value('fps')).toHaveText('0 FPS')
+  // 進階值標明區間與路徑；靜止時流量與丟棄可為實際0，沒有樣本的時間仍是無資料。
+  await expect(page.getByTestId('console-info')).toContainText('近 1 秒，瀏覽器端量測')
+  await expect(page.getByTestId('console-info')).toContainText('接收流量（後端 → 瀏覽器）')
+  await expect(value('traffic')).toHaveText('0 Mbps')
+  await expect(value('dropped')).toHaveText('0 張')
+  await expect(value('queue')).toHaveText('0 張')
+  for (const id of ['decode', 'draw']) await expect(value(id)).toHaveText('無資料')
+  await page.getByTestId('public-load').click()
+  await expect(value('traffic')).toHaveText('1.25 Mbps')
+  await expect(value('decode')).toHaveText('3.5 毫秒')
+  await expect(value('draw')).toHaveText('0.4 毫秒')
+  await expect(value('dropped')).toHaveText('2 張')
+  await expect(value('queue')).toHaveText('4 張')
+  const first = await value('first-frame').textContent()
+  await expect(value('elapsed')).toHaveText('0:03', { timeout: 6000 })
+  await expect(value('first-frame')).toHaveText(first!)
+  await page.getByTestId('public-retry').click()
+  await expect(value('retries')).toHaveText('1 次')
+  await expect(value('first-frame')).toHaveText('等待中')
+  for (const id of ['fps', ...advanced]) await expect(value(id)).toHaveText('無資料')
+  await expect(value('reason')).toHaveText('連線失敗，請檢查目標、權限與伺服器設定。')
+  await expect(value('elapsed')).not.toHaveText('0:00')
+  await page.getByTestId('console-end').click()
+  await expect(value('first-frame')).toHaveText('無資料')
+})
+
+// 只有顯示中才每秒更新；背景與收合都停表，恢復後依單調時鐘重算而不是續數。
+test('session information timer runs only while visible', async ({ page }) => {
+  await page.addInitScript(() => {
+    const active = new Set<number>()
+    const start = window.setInterval.bind(window)
+    const stop = window.clearInterval.bind(window)
+    // 只追蹤一秒計時器；同頁100ms ticker屬輸入通道，不在此案例範圍。
+    window.setInterval = ((handler: TimerHandler, delay?: number) => {
+      const id = start(handler, delay)
+      if (delay === 1000) active.add(id)
+      return id
+    }) as typeof window.setInterval
+    window.clearInterval = ((id?: number) => {
+      if (id !== undefined) active.delete(id)
+      stop(id)
+    }) as typeof window.clearInterval
+    Object.assign(window, { publicTimers: active })
+    let hidden = false
+    Object.defineProperty(document, 'visibilityState', {
+      get: () => (hidden ? 'hidden' : 'visible'),
+    })
+    // 只切換公開頁面的可見性訊號，不依賴作業系統視窗狀態。
+    Object.assign(window, {
+      publicHidden: (value: boolean) => {
+        hidden = value
+        document.dispatchEvent(new Event('visibilitychange'))
+      },
+    })
+  })
+  await page.goto(fixture + '&info')
+  const timers = () =>
+    page.evaluate(() => (window as unknown as { publicTimers: Set<number> }).publicTimers.size)
+  const hide = (value: boolean) =>
+    page.evaluate(
+      (hidden) =>
+        (window as unknown as { publicHidden: (value: boolean) => void }).publicHidden(hidden),
+      value,
+    )
+  expect(await timers()).toBe(0)
+  await openInfo(page)
+  expect(await timers()).toBe(1)
+  await hide(true)
+  expect(await timers()).toBe(0)
+  const elapsed = page.getByTestId('console-info-elapsed')
+  const frozen = await elapsed.textContent()
+  // 用公開fixture的單調時鐘前進一分鐘，不需真的等待。
+  await page.getByTestId('public-minute').click()
+  expect(await elapsed.textContent()).toBe(frozen)
+  await hide(false)
+  await expect(elapsed).toHaveText(/^1:\d\d$/)
+  expect(await timers()).toBe(1)
+  await page.getByTestId('console-info-toggle').click()
+  await expect(page.getByTestId('console-info')).toHaveCount(0)
+  expect(await timers()).toBe(0)
+  await hide(true)
+  await hide(false)
+  expect(await timers()).toBe(0)
+})
+
+for (const locale of ['zh-TW', 'en'] as const) {
+  // 窄螢幕全螢幕下面板不溢出、不遮住閒置警告與中斷入口，中英文都有完整標籤。
+  test(`session information fits a narrow screen with idle warning: ${locale}`, async ({
+    page,
+  }) => {
+    await page.addInitScript((value) => localStorage.setItem('rdweb.locale', value), locale)
+    await page.setViewportSize({ width: 375, height: 700 })
+    await page.goto(fixture + '&info')
+    await openInfo(page)
+    await page.getByTestId('public-retry').click()
+    await expect(page.getByTestId('console-info')).toContainText(
+      locale === 'en' ? 'Time to first frame' : '首幀耗時',
+    )
+    await expect(page.getByTestId('console-info')).not.toContainText('consoleUI.')
+    await page.getByTestId('public-warning-toggle').click()
+    await page.getByTestId('console-fullscreen').click()
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true)
+    const covered = (id: string) =>
+      page.getByTestId(id).evaluate((node) => {
+        const rect = node.getBoundingClientRect()
+        return document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) !== node
+      })
+    expect(await covered('public-warning-continue')).toBe(false)
+    const info = (await page.getByTestId('console-info').boundingBox())!
+    const view = (await page.getByTestId('console-viewport').boundingBox())!
+    expect(info.x).toBeGreaterThanOrEqual(view.x)
+    expect(info.y).toBeGreaterThanOrEqual(view.y)
+    expect(info.x + info.width).toBeLessThanOrEqual(view.x + view.width)
+    expect(info.y + info.height).toBeLessThanOrEqual(view.y + view.height)
+    // 面板不可捲動，內容必須完整容納而非被高度上限裁掉。
+    expect(
+      await page
+        .getByTestId('console-info')
+        .evaluate((node) => node.scrollHeight <= node.clientHeight),
+    ).toBe(true)
+    await page.getByTestId('console-toolbar-toggle').click()
+    expect(await covered('console-end')).toBe(false)
+    expect(await pageOverflows(page)).toBe(false)
+    // 面板不攔截點擊，畫面中心座標仍精確。
+    await page.getByTestId('console-toolbar-toggle').click()
+    await center(page)
+  })
+}
+
+// 以公開替身取代系統剪貼簿，只記錄寫入內容；reject 模擬瀏覽器拒絕且例外帶有識別資料。
+async function stubClipboard(page: Page, reject: boolean): Promise<void> {
+  await page.addInitScript((fail) => {
+    const writes: string[] = []
+    Object.assign(window, { publicWrites: writes })
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (value: string) => {
+          if (fail) return Promise.reject(new Error('192.0.2.10 public-target'))
+          writes.push(value)
+          return Promise.resolve()
+        },
+        readText: () => Promise.reject(new Error('unexpected read')),
+      },
+    })
+  }, reject)
+}
+// 只讀公開替身的寫入紀錄。
+function writes(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { publicWrites: string[] }).publicWrites)
+}
+
+for (const locale of ['zh-TW', 'en'] as const) {
+  // 等待畫面逾時指向桌面與擷取權限，通道失敗不指認伺服器；兩者都不得歸咎密碼。
+  test(`connection diagnosis explains the stage and next step: ${locale}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('rdweb.locale', value), locale)
+    await page.goto(fixture + '&diagnostics')
+    const panel = page.getByTestId('console-diagnostics')
+    await expect(panel).toHaveCount(0)
+    const text = {
+      'zh-TW': {
+        video: ['已完成登入，停在等待受控端影像', '影像或呈現等待逾時', '擷取權限'],
+        channel: ['建立通道失敗', '目前無法確定'],
+        exhausted: ['建立通道失敗', '建立安全連線逾時'],
+        revoked: ['存取權限已變更', '管理員'],
+        password: /密碼/,
+      },
+      en: {
+        video: ['Signed in, then stopped waiting for peer video', 'timed out', 'capture'],
+        channel: ['Could not set up the channel', 'cannot be determined'],
+        exhausted: ['Could not set up the channel', 'timed out'],
+        revoked: ['Access changed', 'administrator'],
+        password: /password/i,
+      },
+    }[locale]
+    for (const name of ['video', 'channel', 'exhausted', 'revoked'] as const) {
+      await page.getByTestId(`public-fail-${name}`).click()
+      for (const expected of text[name]) await expect(panel).toContainText(expected)
+      await expect(panel).not.toContainText(text.password)
+      await expect(panel).not.toContainText('consoleUI.')
+    }
+  })
+}
+
+// 鍵盤可完成複製與重新連線；複製與預覽逐字相同，不送出遠端按鍵，重連後焦點不遺失且內容清空。
+test('connection diagnosis copies the exact preview and restores focus', async ({ page }) => {
+  await stubClipboard(page, false)
+  await page.goto(fixture + '&diagnostics')
+  await page.getByTestId('public-fail-exhausted').click()
+  const preview = page.getByTestId('console-diagnostics-preview')
+  const summary =
+    'stage: channel\ncode: connection_timeout\nattempts: 4\nat_utc: 2026-12-25T01:02:03.000Z'
+  expect(await preview.textContent()).toBe(summary)
+  expect(await writes(page)).toEqual([])
+  const copy = page.getByTestId('console-diagnostics-copy')
+  await copy.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText('已複製到本機剪貼簿。')
+  expect(await writes(page)).toEqual([summary])
+  await expect(copy).toBeFocused()
+  // 換成另一次失敗後，上一次的複製結果不得沿用。
+  await page.getByTestId('public-fail-video').click()
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText('')
+  await page.getByTestId('console-retry').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('public-restarts')).toHaveText('1')
+  await expect(page.getByTestId('console-diagnostics')).toHaveCount(0)
+  expect(
+    await page.evaluate(() => document.activeElement?.closest('.console-stage') !== null),
+  ).toBe(true)
+  expect((await state(page)).keys).toBe(0)
+  expect(await writes(page)).toHaveLength(1)
+})
+
+// 未知例外與拒絕寫入：預覽只剩固定分類，明說失敗並保留可手動選取的文字，不洩漏原始例外。
+test('connection diagnosis hides unknown errors and reports a rejected copy', async ({ page }) => {
+  await stubClipboard(page, true)
+  await page.goto(fixture + '&diagnostics')
+  await page.getByTestId('public-fail-private').click()
+  await page.getByTestId('console-diagnostics-copy').click()
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText(
+    '複製失敗，請手動選取上方文字。',
+  )
+  expect(await page.getByTestId('console-diagnostics-preview').textContent()).toBe(
+    'stage: unknown\ncode: unknown\nattempts: 1\nat_utc: 2026-12-25T01:02:03.000Z',
+  )
+  const body = await page.locator('body').textContent()
+  for (const secret of ['192.0.2.10', '123456789']) expect(body).not.toContain(secret)
+})
+
+// 複製結果晚於重新連線才回來時，不得在新的失敗上顯示成功。
+test('connection diagnosis ignores a copy that settles after a restart', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: () =>
+          new Promise<void>((resolve) => Object.assign(window, { publicSettle: resolve })),
+      },
+    })
+  })
+  await page.goto(fixture + '&diagnostics')
+  await page.getByTestId('public-fail-channel').click()
+  await page.getByTestId('console-diagnostics-copy').click()
+  await page.getByTestId('public-fail-video').click()
+  await page.evaluate(() => (window as unknown as { publicSettle: () => void }).publicSettle())
+  await expect(page.getByTestId('console-diagnostics-preview')).toContainText('video_timeout')
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText('')
+})
+
+for (const locale of ['zh-TW', 'en'] as const) {
+  // 窄螢幕全螢幕仍可讀到完整內容並操作複製、重連與中斷入口，不造成頁面橫向溢出。
+  test(`connection diagnosis stays reachable on a narrow fullscreen: ${locale}`, async ({
+    page,
+  }) => {
+    await stubClipboard(page, false)
+    await page.addInitScript((value) => localStorage.setItem('rdweb.locale', value), locale)
+    await page.setViewportSize({ width: 375, height: 600 })
+    await page.goto(fixture + '&diagnostics')
+    // 診斷疊在畫面上，不得擠動遠端畫面；懸浮把手也不得壓住內容。
+    const viewport = page.getByTestId('console-viewport')
+    const before = await viewport.boundingBox()
+    await page.getByTestId('public-fail-video').click()
+    const panel = page.getByTestId('console-diagnostics')
+    await expect(panel).toBeVisible()
+    expect(await viewport.boundingBox()).toEqual(before)
+    await page.getByTestId('console-fullscreen').click()
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true)
+    const handle = (await page.getByTestId('console-toolbar-toggle').boundingBox())!
+    const box = (await panel.boundingBox())!
+    const view = (await viewport.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(handle.x + handle.width)
+    expect(box.y).toBeGreaterThanOrEqual(view.y)
+    expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height)
+    await page.getByTestId('console-diagnostics-copy').click()
+    expect(await writes(page)).toHaveLength(1)
+    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+    expect(await pageOverflows(page)).toBe(false)
+    await page.getByTestId('console-retry').click()
+    await expect(panel).toHaveCount(0)
+  })
+}

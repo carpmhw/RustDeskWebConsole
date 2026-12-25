@@ -1593,16 +1593,109 @@ textarea {
   color: var(--muted);
 }
 .console-workspace-surface {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-rows: minmax(160px, 1fr) auto;
   min-width: 0;
   min-height: 0;
+}
+/* 連線資訊疊在畫面右上角：不改變列高與座標，點擊穿透到遠端畫面。 */
+.console-info {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  width: min(18rem, calc(100% - 2 * var(--space-1)));
+  max-height: calc(100% - 2 * var(--space-1));
+  overflow: hidden;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+.console-info dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-half) var(--space-2);
+  margin: 0;
+}
+.console-info p {
+  margin: var(--space-1) 0 var(--space-half);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--soft-line);
+  color: var(--muted);
+}
+.console-info dt {
+  color: var(--muted);
+}
+.console-info dd {
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+/* 失敗時畫面已清空，診斷疊在畫面中央並自行捲動，不推擠工具列與狀態列。 */
+.console-diagnostics {
+  z-index: 2;
+  grid-area: 1 / 1;
+  place-self: center;
+  width: min(36rem, calc(100% - 2 * var(--space-2)));
+  max-height: calc(100% - 2 * var(--space-2));
+  overflow: auto;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: var(--fs-sm);
+}
+/* 懸浮模式讓出左側把手的寬度。 */
+.console-stage--floating .console-diagnostics {
+  width: min(36rem, calc(100% - 5rem));
+}
+.console-diagnostics h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-md);
+}
+.console-diagnostics dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.console-diagnostics dt {
+  color: var(--muted);
+}
+.console-diagnostics dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.console-diagnostics p {
+  margin: 0;
+}
+.console-diagnostics > p {
+  margin-top: var(--space-3);
+  color: var(--muted);
+}
+.console-diagnostics pre {
+  margin: var(--space-1) 0 var(--space-3);
+  padding: var(--space-2);
+  border: 1px solid var(--soft-line);
+  border-radius: var(--control-radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: all;
 }
 .console-workspace-surface > .button-row {
   margin: 0;
   padding: var(--space-2) var(--space-3);
 }
 .console-workspace .console-viewport {
+  grid-area: 1 / 1;
   height: 100%;
   min-height: 160px;
   min-width: 0;

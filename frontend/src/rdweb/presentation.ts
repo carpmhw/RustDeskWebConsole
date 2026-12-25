@@ -11,6 +11,8 @@ export class PresentationGate {
     private readonly now: () => number,
     private readonly send: (frame: FrameResource, tag: FrameTag) => void,
     private readonly failed: (code: string) => void,
+    // 只通知同世代內較新影格取代尚未交付者，供丟棄統計。
+    private readonly replaced: () => void = () => {},
   ) {}
   // 一個operation至多一張在途，generation切換不會增加credit。
   get hasCredit(): boolean {
@@ -28,7 +30,10 @@ export class PresentationGate {
       frame.close()
       return
     }
-    this.#latest?.frame.close()
+    if (this.#latest) {
+      this.#latest.frame.close()
+      this.replaced()
+    }
     this.#latest = { frame, generation }
     this.drain()
   }

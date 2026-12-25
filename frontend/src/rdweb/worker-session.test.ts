@@ -739,3 +739,85 @@ it('closes the socket with the requested application close code', async () => {
     p.key.fill(0)
   }
 })
+// 真加密訊息經正式Worker入口：流量等於WS實際收到的bytes，每秒只發一則彙總，影像開始前不發。
+it('posts one browser-side sample per second from received socket bytes', async () => {
+  vi.useFakeTimers()
+  let now = 0
+  const p = await encryptedFixture(undefined, { now: () => now })
+  const samples = () =>
+    p.messages.flatMap((message) => (message.type === 'meter' ? [message.sample] : []))
+  // 以既有250ms ticker前進，時鐘與計時器同步。
+  const advance = async (ms: number) => {
+    for (let i = 0; i < ms / 250; i++) {
+      now += 250
+      await vi.advanceTimersByTimeAsync(250)
+    }
+  }
+  try {
+    await advance(2000)
+    expect(samples()).toEqual([])
+    await p.login()
+    let bytes = 0
+    const deliver = p.socket.onmessage!
+    // 只累計長度，不保存或輸出加密內容。
+    p.socket.onmessage = (event) => {
+      bytes += (event.data as ArrayBuffer).byteLength
+      deliver(event)
+    }
+    for (let i = 0; i < 4; i++)
+      p.receive({ clipboard: { content: new Uint8Array(30000).fill(65) } })
+    expect(bytes).toBeGreaterThan(120000)
+    await advance(1000)
+    expect(samples()).toEqual([
+      {
+        mbps: Math.round((bytes * 8) / 10000) / 100,
+        decodeMs: null,
+        dropped: 0,
+        queuePeak: 0,
+      },
+    ])
+    await advance(3000)
+    expect(samples()).toHaveLength(4)
+    expect(samples().at(-1)!.mbps).toBe(0)
+    p.session.dispose()
+    await advance(2000)
+    expect(samples()).toHaveLength(4)
+  } finally {
+    p.session.dispose()
+    p.key.fill(0)
+    vi.useRealTimers()
+  }
+})
+
+// 配對或Relay失敗發生在ready之前；後端的固定錯誤是連線失敗，不得誤報成受控端協定資料異常。
+it('classifies a backend error before ready as a generic connection failure', async () => {
+  for (const [body, code] of [
+    [{ type: 'rdweb.error', code: 'private arbitrary detail' }, 'connection_failed'],
+    [{ type: 'unexpected' }, 'protocol_error'],
+  ] as const) {
+    const value = fixture(),
+      socket = new Socket(),
+      messages: VideoWorkerEvent[] = []
+    value.deps.socket = /* 不建立真WS，也不記錄票證。 */ () => socket
+    const session = new ProtocolWorkerSession(
+      /* 只收固定事件。 */ (m) => messages.push(m),
+      value.deps,
+    )
+    session.handle({ type: 'probe', revision: 1, frame: new ProbeFrame() as unknown as VideoFrame })
+    await settle()
+    session.handle({
+      type: 'start',
+      revision: 1,
+      target: '00000000-0000-0000-0000-000000000001',
+      peer: '123456789',
+      origin: 'http://localhost',
+      base: '/rdweb',
+      ticket: 'public-test-only',
+    })
+    socket.message(JSON.stringify(body))
+    expect(messages.filter((m) => m.type === 'failure')).toEqual([
+      { type: 'failure', revision: 1, code, cause: 'fatal' },
+    ])
+    session.dispose()
+  }
+})

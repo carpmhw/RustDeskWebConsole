@@ -116,3 +116,52 @@ it('provides login verification messages in both locales', () => {
       expect(locale.turnstile).toHaveProperty(key)
   }
 })
+
+// 連線資訊必須兩語系齊全，畫質標明是本機選擇，不可當成受控端承諾。
+it('provides session information labels in both locales', () => {
+  const zh = messages['zh-TW'].consoleUI.info
+  const en = messages.en.consoleUI.info
+  expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  expect(zh).toMatchObject({ firstFrame: '首幀耗時', quality: '畫質（本機選擇）' })
+  expect(en).toMatchObject({ firstFrame: 'Time to first frame', quality: 'Quality (your setting)' })
+})
+
+// 每個階段與建議在兩語系都要有文案；終態標題不得把所有失敗都說成驗證失敗。
+it('provides connection diagnosis guidance in both locales', () => {
+  const zh = messages['zh-TW'].consoleUI.diagnostics
+  const en = messages.en.consoleUI.diagnostics
+  expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  for (const locale of [zh, en]) {
+    expect(Object.keys(locale.stages).sort()).toEqual(
+      [
+        'authorizing',
+        'awaiting_video',
+        'channel',
+        'identity',
+        'login',
+        'streaming',
+        'unknown',
+      ].sort(),
+    )
+    expect(Object.keys(locale.advice).sort()).toEqual(
+      [
+        'administrator',
+        'authorizing',
+        'browser',
+        'channel',
+        'credentials',
+        'desktop',
+        'general',
+        'https',
+        'login',
+        'network',
+        'reconnect',
+        'resources',
+        'verification',
+        'wait',
+      ].sort(),
+    )
+  }
+  expect(messages['zh-TW'].consoleUI.phases.failed).toBe('連線失敗')
+  expect(messages.en.consoleUI.phases.failed).toBe('Connection failed')
+})

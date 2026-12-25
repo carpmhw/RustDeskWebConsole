@@ -145,18 +145,20 @@ export class RetryController {
     this.code = undefined
     this.publish()
   }
-  // 關 auto 只取消 waiting／自動 attempt，已 streaming 的現有連線維持。
+  // 關 auto 只取消 waiting／自動 attempt，已 streaming 的現有連線維持；已結束的操作保留最終原因。
   enabled(value: boolean): void {
     if (this.closed) return
     this.permit = value
-    if (!value && (this.due !== null || (this.used > 0 && !this.streamingNow))) this.stop()
+    if (!value && this.started && (this.due !== null || (this.used > 0 && !this.streamingNow)))
+      this.stop()
     this.publish()
   }
-  // visible 不會復活已取消 cycle；既有 streaming 維持 B2 ownership。
+  // visible 不會復活已取消 cycle；既有 streaming 維持 B2 ownership，已結束的操作保留最終原因。
   visibility(value: boolean): void {
     if (this.closed) return
     this.visible = value
-    if (!value && (this.due !== null || (this.used > 0 && !this.streamingNow))) this.stop()
+    if (!value && this.started && (this.due !== null || (this.used > 0 && !this.streamingNow)))
+      this.stop()
   }
   // 作廢先於 abort，late promise 不能排新 due 或清掉另一個 attempt。
   stop(): void {
