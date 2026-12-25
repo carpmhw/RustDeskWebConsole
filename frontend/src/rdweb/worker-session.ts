@@ -189,14 +189,12 @@ export class ProtocolWorkerSession {
         if (typeof event.data === 'string') {
           if (event.data.length > 4096) throw new Error()
           const raw: unknown = JSON.parse(event.data)
-          if (this.#protocol) {
-            const error = raw as { type?: string }
-            if (error.type === 'rdweb.error') {
-              this.fail('connection_failed')
-              return
-            }
-            throw new Error()
+          // 配對與Relay失敗在ready之前回報；同樣只取固定分類，不採用後端文字。
+          if ((raw as { type?: string } | null)?.type === 'rdweb.error') {
+            this.fail('connection_failed')
+            return
           }
+          if (this.#protocol) throw new Error()
           const ready = parseReady(raw, value.target, value.peer)
           this.#transport = ready.transport
           this.#framer = new WireFramer(ready.transport, VIDEO_LIMITS.wire)

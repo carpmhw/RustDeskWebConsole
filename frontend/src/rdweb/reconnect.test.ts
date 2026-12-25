@@ -332,3 +332,23 @@ it('marks only scheduled attempts as reconnects', async () => {
   c.start()
   expect(flags).toEqual([false, true, false])
 })
+
+// 已結束的操作沒有可取消的排程；切換分頁或開關不得再發布 stopped 而抹去最終原因。
+it('keeps the final reason when a finished operation is hidden or disabled', async () => {
+  const f = fixture()
+  f.c.start()
+  f.c.streaming(true)
+  await f.end(0)
+  f.time(2000)
+  await f.end(1, { cause: 'fatal', code: 'access_revoked' })
+  const final = { phase: 'exhausted', code: 'access_revoked', attempt: 1 }
+  expect(f.states.at(-1)).toMatchObject(final)
+  f.c.visibility(false)
+  f.c.visibility(true)
+  expect(f.states.at(-1)).toMatchObject(final)
+  f.c.enabled(false)
+  expect(f.states.at(-1)).toMatchObject({ ...final, enabled: false })
+  f.time(200000)
+  expect(f.run).toHaveBeenCalledTimes(2)
+  f.c.dispose()
+})

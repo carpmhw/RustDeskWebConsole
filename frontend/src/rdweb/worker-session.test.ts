@@ -788,3 +788,36 @@ it('posts one browser-side sample per second from received socket bytes', async 
     vi.useRealTimers()
   }
 })
+
+// 配對或Relay失敗發生在ready之前；後端的固定錯誤是連線失敗，不得誤報成受控端協定資料異常。
+it('classifies a backend error before ready as a generic connection failure', async () => {
+  for (const [body, code] of [
+    [{ type: 'rdweb.error', code: 'private arbitrary detail' }, 'connection_failed'],
+    [{ type: 'unexpected' }, 'protocol_error'],
+  ] as const) {
+    const value = fixture(),
+      socket = new Socket(),
+      messages: VideoWorkerEvent[] = []
+    value.deps.socket = /* 不建立真WS，也不記錄票證。 */ () => socket
+    const session = new ProtocolWorkerSession(
+      /* 只收固定事件。 */ (m) => messages.push(m),
+      value.deps,
+    )
+    session.handle({ type: 'probe', revision: 1, frame: new ProbeFrame() as unknown as VideoFrame })
+    await settle()
+    session.handle({
+      type: 'start',
+      revision: 1,
+      target: '00000000-0000-0000-0000-000000000001',
+      peer: '123456789',
+      origin: 'http://localhost',
+      base: '/rdweb',
+      ticket: 'public-test-only',
+    })
+    socket.message(JSON.stringify(body))
+    expect(messages.filter((m) => m.type === 'failure')).toEqual([
+      { type: 'failure', revision: 1, code, cause: 'fatal' },
+    ])
+    session.dispose()
+  }
+})
