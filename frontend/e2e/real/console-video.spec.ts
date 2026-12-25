@@ -40,6 +40,29 @@ for (const transport of ['tcp', 'ws'] as const) {
         value: { read: denied, readText: denied, write: denied, writeText: denied },
       })
     })
+    // 只記錄取得目標的請求與首次影格繪製時間，供核對面板首幀；不保存URL、標頭或像素。
+    await page.context().addInitScript(() => {
+      const marks = { started: 0, drawn: 0 }
+      Object.assign(window, { publicFrameMarks: marks })
+      const request = window.fetch.bind(window)
+      // 每次嘗試都先取得目標；新嘗試清掉上一次的繪製時間。
+      window.fetch = (input, init) => {
+        const path = new URL(input instanceof Request ? input.url : String(input), location.href)
+          .pathname
+        if (/\/api\/v1\/targets\/[a-f0-9-]{36}$/.test(path))
+          Object.assign(marks, { started: performance.now(), drawn: 0 })
+        return request(input, init)
+      }
+      const draw = CanvasRenderingContext2D.prototype.drawImage
+      // 只觀察正式renderer交來的VideoFrame，仍呼叫原生繪製。
+      CanvasRenderingContext2D.prototype.drawImage = function (
+        this: CanvasRenderingContext2D,
+        ...args: unknown[]
+      ) {
+        Reflect.apply(draw, this, args)
+        if (args[0] instanceof VideoFrame && !marks.drawn) marks.drawn = performance.now()
+      } as typeof draw
+    })
     const fixture = await prepareOfficialTarget(transport)
     try {
       // 本人最近連線只以正式 API 讀取目標識別，不保存名稱或其他內容。
@@ -77,6 +100,35 @@ for (const transport of ['tcp', 'ws'] as const) {
         'true',
       )
       expect(await clockChanges(consolePage)).toBe(true)
+      // 面板首幀須與頁內實際繪製時間一致；容許一次Worker往返與0.1秒顯示精度。
+      const info = (id: string) => consolePage.getByTestId(`console-info-${id}`)
+      const expectFirstFrame = async (): Promise<string> => {
+        const measured = await consolePage.evaluate(() => {
+          const marks = (
+            window as unknown as { publicFrameMarks: { started: number; drawn: number } }
+          ).publicFrameMarks
+          return (marks.drawn - marks.started) / 1000
+        })
+        expect(measured).toBeGreaterThan(0)
+        await expect(info('first-frame')).toHaveText(/^\d+\.\d 秒$/)
+        const shown = (await info('first-frame').textContent())!
+        expect(Math.abs(parseFloat(shown) - measured)).toBeLessThanOrEqual(0.3)
+        console.log(`First frame: ${transport}/${shown}/${measured.toFixed(3)}`)
+        return shown
+      }
+      await consolePage.getByTestId('console-info-toggle').click()
+      const firstFrame = await expectFirstFrame()
+      await expect(info('fps')).toHaveText(/^\d+(\.\d)? FPS$/)
+      await expect(info('resolution')).toHaveText('1280×720')
+      await expect(info('codec')).toHaveText(/^(VP8|VP9|AV1|H264)$/)
+      await expect(info('traffic')).toHaveText(/^\d+(\.\d+)? Mbps$/)
+      await expect(info('decode')).toHaveText(/^\d+(\.\d)? 毫秒$/)
+      await expect(info('retries')).toHaveText('0 次')
+      await expect(info('reason')).toHaveText('無')
+      for (const value of ['低', '平衡']) {
+        await consolePage.getByTestId('console-quality').selectOption({ label: value })
+        await expect(info('quality')).toHaveText(value)
+      }
       // Task12主控台接線回歸：真正MAC／Canvas之後才接管native DOM輸入。
       await expect(consolePage.getByTestId('console-auto-reconnect')).toBeChecked()
       await expect(consolePage.getByTestId('console-cad')).toHaveCount(0)
@@ -101,6 +153,8 @@ for (const transport of ['tcp', 'ws'] as const) {
       await consolePage.getByTestId('console-toolbar-toggle').click()
       await expect(consolePage.getByTestId('console-end')).toBeVisible()
       expect(await clockChanges(consolePage)).toBe(true)
+      // 顯示模式切換不重算首幀，面板仍在。
+      await expect(info('first-frame')).toHaveText(firstFrame)
       expect({ ...operations, ...resources }).toEqual(beforeFocus)
       await consolePage.getByTestId('console-focus-mode').click()
       await expect(consolePage.getByTestId('console-focus-mode')).toHaveAttribute(
@@ -193,6 +247,7 @@ for (const transport of ['tcp', 'ws'] as const) {
       await expect
         .poll(() => consolePage.evaluate(() => document.fullscreenElement !== null))
         .toBe(true)
+      await expect(info('first-frame')).toHaveText(firstFrame)
       await consolePage.evaluate(() => document.exitFullscreen())
       await consolePage.getByTestId('console-zoom').selectOption('fit')
       // 拒絕路徑是test端browser行為，production不增加flag或降級。
@@ -224,6 +279,10 @@ for (const transport of ['tcp', 'ws'] as const) {
       await expect.poll(() => socketsClosed).toBe(closedBeforeCancel + 1)
       await consolePage.getByTestId('console-retry').click()
       await waitForClock(consolePage)
+      // 手動重開是新操作：首幀重新量測，不計為自動重試。
+      await consolePage.getByTestId('console-info-toggle').click()
+      await expectFirstFrame()
+      await expect(info('retries')).toHaveText('0 次')
       expect(resources.wrongPrefix).toBe(0)
       expect(resources.workerAssets >= 3 && resources.opened >= 3 && resources.sockets >= 3).toBe(
         true,

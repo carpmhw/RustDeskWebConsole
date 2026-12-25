@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ConsoleWorkspace from '../../src/components/ConsoleWorkspace.vue'
+import SessionQuality from '../../src/components/SessionQuality.vue'
+import { QualityTracker } from '../../src/rdweb/session-quality'
+import { usePreferencesStore } from '../../src/stores/preferences'
+import type { MeterSample } from '../../src/rdweb/media-meter'
+import type { MediaStats } from '../../src/rdweb/video-types'
 import { InputController } from '../../src/rdweb/input-controller'
 import { InputChannel } from '../../src/rdweb/input-channel'
 import { imageScale } from '../../src/rdweb/renderer'
@@ -23,6 +28,46 @@ const state = reactive({
 })
 // 公開閒置警告只驗版面遮蔽，不啟動真正的閒置計時或結束連線。
 const warning = ref(false)
+// 連線資訊沿用正式元件與追蹤器，只以公開按鈕推進狀態，不代表真連線量測。
+const infoOpen = ref(false)
+// 推進按鈕只在資訊案例顯示，避免撐高標題列而改變其他案例的畫面幾何。
+const infoControls = new URLSearchParams(location.search).has('info')
+// 套用語系偏好，沿用正式store而不另設測試語系。
+usePreferencesStore()
+const stats = ref<MediaStats | null>(null)
+const meter = ref<MeterSample | null>(null)
+let skipped = 0
+let revision = 1
+const tracker = new QualityTracker(() => performance.now() + skipped)
+tracker.attempt(false)
+tracker.opened(revision)
+// 呈現公開首幀；FPS 尚未滿一個量測窗，維持無值。
+function publicFrame(): void {
+  tracker.presented(revision)
+  stats.value = { codec: 'vp9', width: 320, height: 240, fps: null, drawMs: null }
+}
+// 靜止畫面的實測零值，與尚未量測分開。
+function publicFps(): void {
+  if (stats.value) stats.value = { ...stats.value, fps: 0 }
+  meter.value = { mbps: 0, decodeMs: null, dropped: 0, queuePeak: 0 }
+}
+// 固定公開負載值，只驗顯示與單位。
+function publicLoad(): void {
+  if (stats.value) stats.value = { ...stats.value, fps: 24, drawMs: 0.4 }
+  meter.value = { mbps: 1.25, decodeMs: 3.5, dropped: 2, queuePeak: 4 }
+}
+// 模擬一次網路中斷後的自動嘗試，只改本機狀態。
+function publicRetry(): void {
+  tracker.failed('connection_failed')
+  tracker.attempt(true)
+  tracker.opened(++revision)
+  stats.value = null
+  meter.value = null
+}
+// 前進公開時鐘一分鐘，驗證恢復顯示後重算而不是續數。
+function publicMinute(): void {
+  skipped += 60000
+}
 let controller: InputController | null = null
 let channel: InputChannel | null = null
 let observer: ResizeObserver | null = null
@@ -60,6 +105,7 @@ function openDialog(): void {
 function end(): void {
   controller?.dispose()
   channel?.dispose()
+  tracker.stop()
   state.ended = true
   if (ticker !== null) clearInterval(ticker)
   ticker = null
@@ -167,6 +213,13 @@ onBeforeUnmount(() => {
       ><div>
         <h1>公開主控台fixture</h1>
         <p>public-target · 非真連線</p>
+        <template v-if="infoControls">
+          <button type="button" data-testid="public-frame" @click="publicFrame">首幀</button>
+          <button type="button" data-testid="public-fps" @click="publicFps">零值</button>
+          <button type="button" data-testid="public-load" @click="publicLoad">負載</button>
+          <button type="button" data-testid="public-retry" @click="publicRetry">重試</button>
+          <button type="button" data-testid="public-minute" @click="publicMinute">一分鐘</button>
+        </template>
       </div></template
     >
     <template #toolbar>
@@ -186,6 +239,15 @@ onBeforeUnmount(() => {
         </button>
         <button type="button" data-testid="public-warning-toggle" @click="warning = !warning">
           公開閒置警告
+        </button>
+        <button
+          type="button"
+          data-testid="console-info-toggle"
+          aria-controls="console-info-panel"
+          :aria-expanded="infoOpen"
+          @click="infoOpen = !infoOpen"
+        >
+          連線資訊
         </button>
       </section>
     </template>
@@ -210,6 +272,14 @@ onBeforeUnmount(() => {
         data-testid="console-ime"
       ></textarea>
     </section>
+    <SessionQuality
+      v-if="infoOpen"
+      :read="() => tracker.snapshot()"
+      :stats="stats"
+      :meter="meter"
+      quality="balanced"
+      :active="!state.ended"
+    />
     <dialog ref="dialog" class="management-dialog" aria-label="公開文字框">
       <label>公開文字<textarea></textarea></label>
     </dialog>
