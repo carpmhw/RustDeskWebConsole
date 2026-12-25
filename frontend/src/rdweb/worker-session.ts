@@ -4,6 +4,7 @@ import { buildWsUrl } from '../utils/basePath'
 import { frame, WireFramer } from './framing'
 import { LoginProtocol } from './protocol'
 import { MediaDecoder } from './media-decoder'
+import { MediaMeter } from './media-meter'
 import { probeCodecs } from './capabilities'
 import { parseReady, failureCode } from './types'
 import { hbb } from './codec'
@@ -49,6 +50,7 @@ export class ProtocolWorkerSession {
   #socket: SocketPort | null = null
   #protocol: LoginProtocol | null = null
   #media: MediaDecoder | null = null
+  #meter: MediaMeter | null = null
   #framer: WireFramer | null = null
   #transport: 'tcp' | 'ws' = 'tcp'
   #timer: ReturnType<typeof setTimeout> | null = null
@@ -275,6 +277,7 @@ export class ProtocolWorkerSession {
         } else {
           if (!this.#protocol || !this.#framer || !(event.data instanceof ArrayBuffer))
             throw new Error()
+          this.#meter?.received(event.data.byteLength)
           for (const bytes of this.#framer.push(new Uint8Array(event.data))) {
             if (this.#closed) break
             this.#protocol.receive(bytes)
@@ -301,6 +304,7 @@ export class ProtocolWorkerSession {
   }
   // 所有media控制都回同一crypto channel，不另建WS或降級。
   private createMedia(): void {
+    this.#meter = new MediaMeter(this.dependencies.now)
     this.#media = new MediaDecoder(
       this.#caps!,
       {
@@ -337,6 +341,7 @@ export class ProtocolWorkerSession {
       this.dependencies.query,
       this.dependencies.factory,
       this.dependencies.now,
+      this.#meter,
     )
     // 真時間deadline不靠新增影像或heartbeat延長。
   }
@@ -370,6 +375,8 @@ export class ProtocolWorkerSession {
       try {
         this.#media?.tick()
         this.#clipboard?.tick()
+        const sample = this.#meter?.take()
+        if (sample) this.post({ type: 'meter', revision: this.#revision, sample })
       } catch (error) {
         if (error instanceof TransportFault) this.networkCandidate()
         else this.fail('protocol_error')
@@ -433,6 +440,7 @@ export class ProtocolWorkerSession {
     this.#protocol = null
     this.#media?.dispose()
     this.#media = null
+    this.#meter = null
     this.#framer?.clear()
     this.#framer = null
     if (this.#timer) clearTimeout(this.#timer)

@@ -26,6 +26,8 @@ export interface VideoPacket {
   frames: EncodedInput[]
 }
 export interface FrameResource {
+  // 沿用提交時的影像時間戳，只供解碼配對；公開測試替身可省略。
+  readonly timestamp?: number
   codedWidth: number
   codedHeight: number
   displayWidth: number
@@ -47,13 +49,17 @@ export interface VideoStats {
   height: number
 }
 export interface MediaStats extends VideoStats {
-  fps: number
+  // null 代表目前世代還沒有完整量測窗；0 是實際量到沒有新畫面。
+  fps: number | null
+  // 同一量測窗內主執行緒 drawImage 呼叫的平均毫秒，不含 GPU 非同步合成；沒有繪製為 null。
+  drawMs: number | null
 }
 export interface ConsoleState {
   revision: number
   phase: Phase
   peer?: PeerVideo
   stats?: MediaStats
+  meter?: MeterSample
   error?: FailureCode
   input?: InputState
   terminal?: Terminal
@@ -69,7 +75,7 @@ export interface RenderPort {
 export type RendererFactory = (
   ack: (value: Presented) => void,
   fail: (code: string) => void,
-  fps: (value: number) => void,
+  fps: (value: number, drawMs: number | null) => void,
 ) => RenderPort
 export type VideoOnlyMainEvent =
   | { type: 'probe'; revision: number; frame: VideoFrame }
@@ -97,8 +103,11 @@ export type VideoOnlyWorkerEvent =
   | { type: 'format'; revision: number; generation: number; display: DisplayGeometry }
   | ({ type: 'frame'; frame: VideoFrame } & FrameTag)
   | { type: 'stats'; revision: number; stats: VideoStats }
+  // 每秒一則純量彙總，不逐幀傳送。
+  | { type: 'meter'; revision: number; sample: MeterSample }
   | { type: 'disposed'; revision: number }
 import type { Phase, FailureCode } from './types'
+import type { MeterSample } from './media-meter'
 import type {
   InteractionMainEvent,
   InteractionWorkerEvent,

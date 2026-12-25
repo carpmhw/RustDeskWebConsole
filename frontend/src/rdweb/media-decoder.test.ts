@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest'
 import samples from './__fixtures__/codec-samples.json'
 import { MediaDecoder, type MediaHooks } from './media-decoder'
 import type { DecoderCallbacks, DecoderPort } from './decoder'
+import { MediaMeter } from './media-meter'
 import type { FrameTag, VideoPacket } from './video-types'
 // 固定公開frame只用於狀態機，真native解碼另由browser矩陣驗證。
 function packet(): VideoPacket {
@@ -38,6 +39,7 @@ function fixture() {
     decode: vi.fn(),
     close: vi.fn(),
   }
+  const meter = new MediaMeter(() => now)
   const engine = new MediaDecoder(
     { profiles: { vp9: ['vp09.00.10.08'] } },
     hooks,
@@ -47,9 +49,11 @@ function fixture() {
       return port
     },
     () => now,
+    meter,
   )
   return {
     engine,
+    meter,
     hooks,
     port,
     tags,
@@ -258,4 +262,54 @@ it('serializes queries without destroying newer-generation inputs', async () => 
   expect(port.decode).toHaveBeenCalledTimes(2)
   expect(hooks.failure).not.toHaveBeenCalled()
   engine.dispose()
+})
+// 新世代的首批影像須立即補送編碼資訊；否則靜止畫面在節流窗內切換後會一直沒有資料。
+it('reports video information again for a new generation inside the throttle window', () => {
+  const value = fixture()
+  value.engine.updateDisplay({ display: 0, width: 320, height: 240 })
+  value.engine.receive(packet())
+  value.advance(200)
+  value.engine.receive(packet())
+  expect(value.hooks.stats).toHaveBeenCalledOnce()
+  value.engine.updateDisplay({ display: 1, width: 320, height: 240 })
+  value.engine.receive({ ...packet(), display: 1 })
+  expect(value.hooks.stats).toHaveBeenCalledTimes(2)
+  value.engine.dispose()
+})
+// 固定公開VP9的兩個影格以時間戳配對；呈現端仍有一張在途時，被較新影格取代者計為丟棄。
+it('measures paired decode time, replaced frames and the queue peak', async () => {
+  const value = fixture()
+  const meter = value.meter
+  value.engine.updateDisplay({ display: 0, width: 320, height: 240 })
+  value.engine.receive(packet())
+  // 尚未完成配置，兩個影格都還在自有佇列。
+  await Promise.resolve()
+  await Promise.resolve()
+  expect(value.port.decode).toHaveBeenCalledTimes(2)
+  const output = (pts: string) => ({
+    codedWidth: 320,
+    codedHeight: 240,
+    displayWidth: 320,
+    displayHeight: 240,
+    timestamp: Number(pts) * 1000,
+    close: vi.fn(),
+  })
+  const [first, second] = packet().frames
+  const native = value.callbacks()
+  value.advance(12)
+  native.output(output(first!.pts))
+  value.advance(20)
+  native.output(output(second!.pts))
+  // 沒有對應提交的輸出不影響平均，但仍會取代等待中的舊影格。
+  value.advance(500)
+  native.output(output('900000'))
+  value.advance(1000)
+  expect(meter.take()).toEqual({ mbps: 0, decodeMs: 16, dropped: 1, queuePeak: 2 })
+  // 世代切換釋放的影格不算呈現端丟棄，舊世代未完成的提交也不再配對。
+  value.engine.receive(packet())
+  value.engine.updateDisplay({ display: 1, width: 320, height: 240 })
+  expect(meter.pending).toBe(0)
+  value.advance(2000)
+  expect(meter.take()).toEqual({ mbps: 0, decodeMs: null, dropped: 0, queuePeak: 0 })
+  value.engine.dispose()
 })

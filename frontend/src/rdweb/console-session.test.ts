@@ -374,3 +374,83 @@ it('does not report attempts that fail before presentation', async () => {
   expect(f.presented).toEqual([])
   f.c.dispose()
 })
+
+// 品質快照跨自動重試延續歷時與次數，首幀從每次嘗試開始計（含取得目標與授權）；最近連線仍每次嘗試只回報一次。
+it('measures one operation across automatic retries without extra recent reports', async () => {
+  const f = fixture()
+  f.c.start(id)
+  f.clock(400)
+  await flush()
+  const first = f.lives[0]!.handle.revision
+  f.clock(1500)
+  expect(f.c.quality()).toEqual({
+    elapsedMs: 1500,
+    firstFrameMs: null,
+    retryCount: 0,
+    lastReason: null,
+  })
+  f.c.phase(first, 'streaming')
+  f.c.phase(first, 'awaiting_video')
+  f.clock(3000)
+  f.c.phase(first, 'streaming')
+  expect(f.c.quality().firstFrameMs).toBe(1500)
+  await f.end(0)
+  await f.time(5000)
+  const second = f.lives[1]!.handle.revision
+  f.c.phase(first, 'streaming')
+  expect(f.c.quality()).toEqual({
+    elapsedMs: 5000,
+    firstFrameMs: null,
+    retryCount: 1,
+    lastReason: 'connection_failed',
+  })
+  f.clock(5600)
+  f.c.phase(second, 'streaming')
+  expect(f.c.quality().firstFrameMs).toBe(600)
+  expect(f.presented).toEqual([id, id])
+  f.c.dispose()
+})
+// 重連預算在穩定後補足時，累計重試次數仍屬同一操作，不可跟著歸零。
+it('keeps the accumulated retry count after the retry budget is replenished', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  f.c.phase(f.lives[0]!.handle.revision, 'streaming')
+  await f.end(0)
+  await f.time(2000)
+  const second = f.lives[1]!.handle.revision
+  f.c.phase(second, 'streaming')
+  f.clock(62000)
+  f.c.activity(second)
+  f.c.tick()
+  expect(f.states.at(-1)?.attempt).toBe(0)
+  await f.end(1)
+  await f.time(64000)
+  expect(f.c.quality()).toMatchObject({ elapsedMs: 64000, retryCount: 2 })
+  f.c.dispose()
+})
+// 終止原因保留固定分類；結束後歷時凍結，手動重開才歸零。
+it('freezes the snapshot on terminal failure and resets it on manual restart', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  f.clock(900)
+  await f.end(0, { cause: 'fatal', code: 'access_revoked' })
+  f.clock(90000)
+  expect(f.c.quality()).toEqual({
+    elapsedMs: 900,
+    firstFrameMs: null,
+    retryCount: 0,
+    lastReason: 'access_revoked',
+  })
+  f.c.start(id)
+  await flush()
+  f.clock(90100)
+  expect(f.c.quality()).toMatchObject({ elapsedMs: 100, lastReason: null })
+  // 使用者主動結束不是失敗，不寫入原因。
+  f.c.cancel()
+  await flush()
+  f.clock(95000)
+  expect(f.c.quality()).toMatchObject({ elapsedMs: 100, lastReason: null })
+  f.c.dispose()
+})

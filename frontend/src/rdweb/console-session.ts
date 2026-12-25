@@ -7,6 +7,7 @@ import { HttpError } from '../api/client'
 import { httpTerminal } from './terminal'
 import { RetryController } from './reconnect'
 import { INTERACTION_LIMITS as L } from './interaction-limits'
+import { QualityTracker, type QualitySnapshot } from './session-quality'
 export interface AuthIdentity {
   phase: string
   id: string | null
@@ -51,6 +52,7 @@ export class ConsoleSession {
   private closed = false
   // 已回報首次呈現的嘗試識別；同一嘗試的媒體重設不再回報。
   private presentedRevision: number | null = null
+  private readonly tracker: QualityTracker
   // Main 串接 AuthSession 與 Host，不將 metadata／HTTP 搬至 Worker。
   // presented 只在每次嘗試首次真正呈現畫面時呼叫一次，供個人最近連線使用，不影響連線流程。
   constructor(
@@ -61,17 +63,30 @@ export class ConsoleSession {
     private readonly presented?: (target: string) => void,
   ) {
     this.actor = identity(auth)
+    this.tracker = new QualityTracker(now)
     this.retry = new RetryController(
       {
         // 每次重新取得最新 metadata／actor，再完整 native／ticket attempt。
-        run: (signal, reconnect) => this.run(signal, reconnect),
+        // 量測只旁觀開始與終態，不改變重試裁決；已作廢的操作不寫入原因。
+        run: async (signal, reconnect) => {
+          const epoch = this.epoch
+          this.tracker.attempt(reconnect)
+          const terminal = await this.run(signal, reconnect)
+          if (epoch === this.epoch && terminal.cause !== 'stopped')
+            this.tracker.failed(terminal.code)
+          return terminal
+        },
         // 真 presented 且近期有效MAC activity 才能重設 stable budget。
         healthy: () =>
           !!this.attempt &&
           this.isStreaming &&
           this.socketOpen &&
           this.now() - this.lastActivity <= L.activityMs,
-        changed,
+        // 操作結束即凍結歷時；等待下一次自動嘗試仍屬同一操作。
+        changed: (state) => {
+          if (state.phase === 'exhausted' || state.phase === 'stopped') this.tracker.stop()
+          changed(state)
+        },
       },
       now,
     )
@@ -122,6 +137,7 @@ export class ConsoleSession {
       this.targetName = target.name
       const attempt = this.host.open(this.targetId, target.rustdesk_id, signal, reconnect)
       this.attempt = attempt
+      this.tracker.opened(attempt.revision)
       this.lastActivity = -Infinity
       this.socketOpen = false
       this.isStreaming = false
@@ -160,8 +176,13 @@ export class ConsoleSession {
     this.retry.streaming(this.isStreaming)
     if (this.isStreaming && this.presentedRevision !== revision) {
       this.presentedRevision = revision
+      this.tracker.presented(revision)
       this.presented?.(this.targetId)
     }
+  }
+  // 只交出當次純量副本；計時全在本機，不觸發請求或重試。
+  quality(): QualitySnapshot {
+    return this.tracker.snapshot()
   }
   // activity必須為目前已驗 operation，靜止桌面TestDelay可提供健康證據。
   activity(revision: number, open = true): void {

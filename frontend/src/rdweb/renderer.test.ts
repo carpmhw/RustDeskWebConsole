@@ -1,5 +1,9 @@
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { CanvasRenderer, imageScale } from './renderer'
+// 假時鐘只屬使用它的案例，不影響其他真排程測試。
+afterEach(() => {
+  vi.useRealTimers()
+})
 // 本機比例不改遠端pixel幾何，fit保持比例。
 it('calculates fit and fixed zoom without changing image geometry', () => {
   expect(imageScale(1280, 720, 640, 500, 'fit')).toBe(0.5)
@@ -186,4 +190,128 @@ it('does not echo transferred resource fields in presentation acknowledgements',
     'revision',
   ])
   renderer.dispose()
+})
+
+// 以假時鐘直接呈現公開尺寸影格，只驗FPS統計窗，不代表原生解碼。
+function fpsFixture() {
+  vi.useFakeTimers()
+  const context = { drawImage: vi.fn(), clearRect: vi.fn() }
+  const canvas = {
+    width: 320,
+    height: 240,
+    getContext: () => context,
+  } as unknown as HTMLCanvasElement
+  const samples: Array<number | null> = []
+  const draws: Array<number | null> = []
+  let sequence = 0
+  const renderer = new CanvasRenderer(
+    canvas,
+    vi.fn(),
+    vi.fn(),
+    /* 立即排入微任務，避免依賴真畫面更新。 */ (callback) => {
+      queueMicrotask(() => callback(0))
+      return 1
+    },
+    vi.fn(),
+    (value, drawMs) => {
+      samples.push(value)
+      draws.push(drawMs)
+    },
+  )
+  return {
+    renderer,
+    context,
+    samples,
+    draws,
+    // 每次只呈現一張，等待draw完成才交下一張以符合單張在途限制。
+    draw: async (generation: number, count: number) => {
+      for (let i = 0; i < count; i++) {
+        renderer.accept(
+          {
+            codedWidth: 320,
+            codedHeight: 240,
+            displayWidth: 320,
+            displayHeight: 240,
+            close: vi.fn(),
+          } as unknown as VideoFrame,
+          { revision: 1, generation, frame_id: ++sequence },
+        )
+        await Promise.resolve()
+      }
+    },
+  }
+}
+// 取得影像格式前沒有可量測的畫面，不得先回報 0 FPS。
+it('reports no FPS before the first video format', () => {
+  const f = fpsFixture()
+  vi.advanceTimersByTime(3000)
+  expect(f.samples).toEqual([])
+  f.renderer.dispose()
+})
+// 靜止畫面在完整量測窗內沒有新繪製，實測值就是 0。
+it('reports a measured zero for a static screen', async () => {
+  const f = fpsFixture()
+  f.renderer.setFormat(1, 1, { display: 0, width: 320, height: 240 })
+  await f.draw(1, 10)
+  vi.advanceTimersByTime(1000)
+  vi.advanceTimersByTime(1000)
+  expect(f.samples).toEqual([10, 0])
+  f.renderer.dispose()
+})
+// 新世代重新開始完整一秒的量測窗，不把舊世代繪製或極短時間換算成 FPS。
+it('starts a full measurement window for each new generation', async () => {
+  const f = fpsFixture()
+  f.renderer.setFormat(1, 1, { display: 0, width: 320, height: 240 })
+  await f.draw(1, 20)
+  vi.advanceTimersByTime(990)
+  f.renderer.setFormat(1, 2, { display: 0, width: 320, height: 240 })
+  await f.draw(2, 5)
+  vi.advanceTimersByTime(999)
+  expect(f.samples).toEqual([])
+  vi.advanceTimersByTime(1)
+  expect(f.samples).toEqual([5])
+  f.renderer.dispose()
+})
+// 背景分頁節流會延後統計；恢復後以實際經過時間平均，下一窗即回到目前速率。
+it('averages a throttled background window over its real duration', async () => {
+  const f = fpsFixture()
+  f.renderer.setFormat(1, 1, { display: 0, width: 320, height: 240 })
+  await f.draw(1, 10)
+  const started = performance.now()
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(started + 20000)
+  vi.advanceTimersByTime(1000)
+  expect(f.samples).toEqual([0.5])
+  clock.mockReturnValue(started + 21000)
+  await f.draw(1, 30)
+  vi.advanceTimersByTime(1000)
+  expect(f.samples).toEqual([0.5, 30])
+  clock.mockRestore()
+  f.renderer.dispose()
+})
+// 收尾後不再發布統計，離頁或重連不會留下計時器。
+it('stops reporting FPS after disposal', () => {
+  const f = fpsFixture()
+  f.renderer.setFormat(1, 1, { display: 0, width: 320, height: 240 })
+  f.renderer.dispose()
+  vi.advanceTimersByTime(5000)
+  expect(f.samples).toEqual([])
+  expect(vi.getTimerCount()).toBe(0)
+})
+// 繪製時間只平均成功的繪製；靜止窗沒有樣本時是無資料，不得顯示為零毫秒。
+it('averages successful draw time and reports no sample for a static window', async () => {
+  const f = fpsFixture()
+  f.renderer.setFormat(1, 1, { display: 0, width: 320, height: 240 })
+  for (const cost of [4, 8]) {
+    f.context.drawImage.mockImplementationOnce(() => vi.advanceTimersByTime(cost))
+    await f.draw(1, 1)
+  }
+  f.context.drawImage.mockImplementationOnce(() => {
+    vi.advanceTimersByTime(300)
+    throw new Error('public_draw_fault')
+  })
+  await f.draw(1, 1)
+  vi.advanceTimersByTime(700)
+  vi.advanceTimersByTime(1000)
+  expect(f.draws).toEqual([6, null])
+  f.renderer.dispose()
 })

@@ -1593,10 +1593,50 @@ textarea {
   color: var(--muted);
 }
 .console-workspace-surface {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-rows: minmax(160px, 1fr) auto;
   min-width: 0;
   min-height: 0;
+}
+/* 連線資訊疊在畫面右上角：不改變列高與座標，點擊穿透到遠端畫面。 */
+.console-info {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+  width: min(18rem, calc(100% - 2 * var(--space-1)));
+  max-height: calc(100% - 2 * var(--space-1));
+  overflow: hidden;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--raised);
+  color: var(--ink);
+  font-size: var(--fs-xs);
+  pointer-events: none;
+}
+.console-info dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-half) var(--space-2);
+  margin: 0;
+}
+.console-info p {
+  margin: var(--space-1) 0 var(--space-half);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--soft-line);
+  color: var(--muted);
+}
+.console-info dt {
+  color: var(--muted);
+}
+.console-info dd {
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .console-workspace-surface > .button-row {
   margin: 0;

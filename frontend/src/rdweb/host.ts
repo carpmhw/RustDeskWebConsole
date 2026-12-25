@@ -241,9 +241,9 @@ export class ConsoleHost {
         /* renderer／clone不是network。 */ (code) => {
           if (this.live(revision)) this.failure({ cause: 'fatal', code: failureCode(code) })
         },
-        /* FPS只在matching renderer發布安全数字。 */ (fps) => {
+        /* FPS只在matching renderer發布安全数字。 */ (fps, drawMs) => {
           if (this.live(revision) && this.#state.stats)
-            this.publish({ stats: { ...this.#state.stats, fps } })
+            this.publish({ stats: { ...this.#state.stats, fps, drawMs } })
         },
       )
       // 所有typed事件共用dispatcher，短waiter只保存匹配的tag。
@@ -350,12 +350,24 @@ export class ConsoleHost {
     else if (value.type === 'peer') this.publish({ peer: value.peer })
     else if (value.type === 'format') {
       this.#renderer?.setFormat(revision, value.generation, value.display)
-      if (this.#state.peer) this.publish({ peer: { ...this.#state.peer, ...value.display } })
+      // 新影像世代先清舊統計，等該世代自己的資料到達才再顯示。
+      this.publish({
+        stats: undefined,
+        meter: undefined,
+        peer: this.#state.peer ? { ...this.#state.peer, ...value.display } : undefined,
+      })
     } else if (value.type === 'frame') {
       if (this.#renderer) this.#renderer.accept(value.frame, value)
       else value.frame.close()
     } else if (value.type === 'stats')
-      this.publish({ stats: { ...value.stats, fps: this.#state.stats?.fps ?? 0 } })
+      this.publish({
+        stats: {
+          ...value.stats,
+          fps: this.#state.stats?.fps ?? null,
+          drawMs: this.#state.stats?.drawMs ?? null,
+        },
+      })
+    else if (value.type === 'meter') this.publish({ meter: value.sample })
     else if (value.type === 'failure') {
       if (!['network', 'temporary', 'fatal', 'stopped'].includes(value.cause))
         throw new Error('protocol_error')

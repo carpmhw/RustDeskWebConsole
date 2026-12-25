@@ -633,3 +633,59 @@ it('expires a stalled preflight before requesting a ticket', async () => {
     vi.useRealTimers()
   }
 })
+
+// 編碼資訊先到時FPS仍是無資料；量到0才是實際0。新影像世代清掉舊統計，舊revision不得復活。
+it('separates missing statistics from a measured zero FPS', async () => {
+  vi.stubGlobal('location', { origin: 'http://localhost' })
+  const ports: Port[] = [],
+    states: ConsoleState[] = [],
+    meters: Array<(value: number, drawMs: number | null) => void> = []
+  const host = new ConsoleHost(
+    { request: async <T>() => ({ ticket: 'a'.repeat(43), expires_in: 30 }) as T },
+    (state) => states.push(state),
+    /* 只取回FPS回呼，不模擬影像繪製。 */ (_ack, _fail, fps) => {
+      meters.push(fps)
+      return renderer
+    },
+    () => {
+      const port = new Port()
+      ports.push(port)
+      return port
+    },
+    probe,
+  )
+  await host.start('target', '123456789')
+  const first = states.at(-1)!.revision
+  const emit = (port: Port, data: WorkerEvent): void =>
+    port.onmessage?.({ data } as MessageEvent<WorkerEvent>)
+  const display = { display: 0, width: 320, height: 240 }
+  const stats = { codec: 'vp9', width: 320, height: 240 } as const
+  emit(ports[0]!, { type: 'format', revision: first, generation: 1, display })
+  emit(ports[0]!, { type: 'stats', revision: first, stats })
+  expect(states.at(-1)!.stats).toEqual({ ...stats, fps: null, drawMs: null })
+  meters[0]!(0, null)
+  expect(states.at(-1)!.stats).toEqual({ ...stats, fps: 0, drawMs: null })
+  const sample = { mbps: 1, decodeMs: 3.5, dropped: 2, queuePeak: 4 }
+  emit(ports[0]!, { type: 'meter', revision: first, sample })
+  expect(states.at(-1)!.meter).toEqual(sample)
+  meters[0]!(12.5, 0.4)
+  emit(ports[0]!, { type: 'stats', revision: first, stats })
+  expect(states.at(-1)!.stats).toEqual({ ...stats, fps: 12.5, drawMs: 0.4 })
+  emit(ports[0]!, { type: 'format', revision: first, generation: 2, display })
+  expect(states.at(-1)!.stats).toBeUndefined()
+  expect(states.at(-1)!.meter).toBeUndefined()
+  // 新世代的編碼資訊尚未到達前，單獨的FPS不能拼出舊統計。
+  meters[0]!(3, 0.1)
+  expect(states.at(-1)!.stats).toBeUndefined()
+  const late = ports[0]!.onmessage!
+  await host.start('target', '123456789')
+  late({ data: { type: 'stats', revision: first, stats } } as MessageEvent<WorkerEvent>)
+  late({
+    data: { type: 'meter', revision: first, sample },
+  } as MessageEvent<WorkerEvent>)
+  meters[0]!(30, 0.1)
+  expect(states.at(-1)!.revision).toBeGreaterThan(first)
+  expect(states.at(-1)!.stats).toBeUndefined()
+  expect(states.at(-1)!.meter).toBeUndefined()
+  host.dispose()
+})

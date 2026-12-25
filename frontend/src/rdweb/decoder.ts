@@ -22,7 +22,11 @@ export class DecodeQueue {
   #inputs: EncodedInput[] = []
   #bytes = 0
   // Port只有native動作，不持有HTTP或JWT。
-  constructor(private port: DecoderPort) {}
+  // submitted在交給native之前通知時間戳，只供解碼配對量測。
+  constructor(
+    private port: DecoderPort,
+    private readonly submitted: (timestamp: number) => void = () => {},
+  ) {}
   // 有限pending數量供排程與ACK低水位檢查。
   get count(): number {
     return this.#inputs.length
@@ -55,6 +59,7 @@ export class DecodeQueue {
       const input = this.#inputs.shift()!
       this.#bytes -= input.data.length
       try {
+        this.submitted(ptsMicros(input.pts))
         this.port.decode(input)
       } catch {
         this.clear()

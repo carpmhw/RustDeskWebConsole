@@ -116,3 +116,12 @@ it('provides login verification messages in both locales', () => {
       expect(locale.turnstile).toHaveProperty(key)
   }
 })
+
+// 連線資訊必須兩語系齊全，畫質標明是本機選擇，不可當成受控端承諾。
+it('provides session information labels in both locales', () => {
+  const zh = messages['zh-TW'].consoleUI.info
+  const en = messages.en.consoleUI.info
+  expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  expect(zh).toMatchObject({ firstFrame: '首幀耗時', quality: '畫質（本機選擇）' })
+  expect(en).toMatchObject({ firstFrame: 'Time to first frame', quality: 'Quality (your setting)' })
+})

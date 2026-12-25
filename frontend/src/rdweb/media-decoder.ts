@@ -10,6 +10,7 @@ import type {
 import type { DecoderFactory } from './decoder'
 import { DecodeQueue, type DecoderPort } from './decoder'
 import { PresentationGate } from './presentation'
+import { MediaMeter } from './media-meter'
 import {
   readVp8Key,
   readVp9Key,
@@ -60,9 +61,17 @@ export class MediaDecoder {
     private readonly query: (config: VideoDecoderConfig) => Promise<VideoDecoderSupport>,
     private readonly factory: DecoderFactory,
     private readonly now: () => number,
+    // 量測只旁觀既有流程，不改變佇列、credit或ACK。
+    private readonly meter: MediaMeter = new MediaMeter(now),
   ) {
-    this.#queue = new DecodeQueue(this.holdingPort())
-    this.#gate = new PresentationGate(hooks.revision, now, hooks.frame, (code) => this.fail(code))
+    this.#queue = new DecodeQueue(this.holdingPort(), (timestamp) => meter.submitted(timestamp))
+    this.#gate = new PresentationGate(
+      hooks.revision,
+      now,
+      hooks.frame,
+      (code) => this.fail(code),
+      () => meter.dropped(),
+    )
   }
   // 配置等待只使用同一個有限queue，holding port不能宣稱已decode。
   private holdingPort(): DecoderPort {
@@ -113,8 +122,10 @@ export class MediaDecoder {
     this.#requestedRefresh = false
     this.#pendingAck = false
     this.#gate.reset(this.#generation)
+    this.meter.reset()
     this.#firstDeadline = this.now() + VIDEO_LIMITS.firstMs
     this.#lastProgress = this.now()
+    this.#statsAt = -Infinity
     this.hooks.format(this.#generation, this.#display!)
     this.hooks.phase('awaiting_video')
   }
@@ -186,6 +197,8 @@ export class MediaDecoder {
         }
       }
       this.#queue.enqueue(inputs)
+      // 配置完成前只有自有佇列，不能把holding port的假長度算進去。
+      this.meter.queued(this.#queue.count + (this.#port?.decodeQueueSize ?? 0))
       this.#pendingAck = true
       this.configure()
       this.#queue.pump()
@@ -239,6 +252,7 @@ export class MediaDecoder {
               )
                 throw new Error()
               this.#lastProgress = this.now()
+              if (frame.timestamp !== undefined) this.meter.decoded(frame.timestamp)
               this.#gate.offer(frame, desired.generation)
             } catch {
               frame.close()
@@ -306,7 +320,7 @@ export class MediaDecoder {
       this.fail('connection_failed')
     }
   }
-  // 安全統計至多每秒一次，FPS由Main實際draw計算。
+  // 安全統計每個世代至多每秒一次，新世代的首批影像立即回報；FPS由Main實際draw計算。
   private reportStats(): void {
     if (!this.#codec || !this.#display || this.now() - this.#statsAt < 1000) return
     this.#statsAt = this.now()
