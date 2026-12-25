@@ -66,3 +66,12 @@ it('maps a refused reconnect ticket to a fatal connection_ended terminal', () =>
   })
   expect(httpTerminal(409, 'conflict')).toEqual({ cause: 'fatal', code: 'connection_failed' })
 })
+// 三種治理終態各有不同的下一步，且都不屬於可重試來源；使用者先停止時一律不是失敗。
+it('keeps governance terminals distinct, final and overridden by a user stop', () => {
+  const codes = [1008, 4001, 4002]
+  expect(new Set(codes.map((code) => closedTerminal(code, false).code)).size).toBe(3)
+  for (const code of codes) {
+    expect(closedTerminal(code, false).cause).toBe('fatal')
+    expect(closedTerminal(code, true).cause).toBe('stopped')
+  }
+})

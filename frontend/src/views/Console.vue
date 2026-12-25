@@ -18,8 +18,10 @@ import { IdleWatch, type IdleState } from '../rdweb/idle'
 import { controlState } from '../rdweb/control-state'
 import type { QualitySnapshot } from '../rdweb/session-quality'
 import type { MeterSample } from '../rdweb/media-meter'
+import { diagnose, type ConnectionDiagnosis } from '../rdweb/connection-diagnostics'
 import ConsoleWorkspace from '../components/ConsoleWorkspace.vue'
 import SessionQuality from '../components/SessionQuality.vue'
+import ConnectionDiagnostics from '../components/ConnectionDiagnostics.vue'
 defineOptions({ name: 'ConsoleView' })
 const emit = defineEmits<{ focusModeChange: [value: boolean] }>()
 const focusMode = ref(false)
@@ -51,6 +53,8 @@ const quality = ref<Quality>('balanced')
 const fullscreenUnavailable = ref(false)
 // 連線資訊預設收合；展開狀態只在本頁，不寫入storage。
 const infoOpen = ref(false)
+// 只在操作以失敗告終時有值；重開、主動結束或登出時由連線擁有者清空。
+const diagnosis = ref<ConnectionDiagnosis | null>(null)
 let observer: ResizeObserver | null = null
 let ticker: ReturnType<typeof setInterval> | null = null
 // 閒置計時與 ticker 同源時鐘；設定載入前為 0（停用），不會提前結束連線。
@@ -270,6 +274,7 @@ const clipboard = new ClipboardController(
 function retryChanged(value: RetryState): void {
   if (!alive) return
   retryState.value = { ...value }
+  diagnosis.value = session.diagnosis()
   name.value = session.targetName
   if (value.phase === 'waiting' || value.phase === 'exhausted' || value.phase === 'stopped') {
     dropInput()
@@ -357,6 +362,8 @@ function start(): void {
   ) {
     phase.value = 'failed'
     error.value = window.isSecureContext ? 'connection_failed' : 'insecure_context'
+    // 尚未開始任何嘗試，沒有階段可確認。
+    diagnosis.value = diagnose('unknown', error.value, 0, new Date())
     return
   }
   session.setVisible(document.visibilityState !== 'hidden')
@@ -829,7 +836,8 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </dialog>
-    <div v-if="phase === 'failed' || phase === 'closed'" class="button-row">
+    <ConnectionDiagnostics v-if="diagnosis" :diagnosis="diagnosis" @retry="start" />
+    <div v-else-if="phase === 'failed' || phase === 'closed'" class="button-row">
       <button type="button" class="primary" data-testid="console-retry" @click="start">
         {{ t('consoleUI.retry') }}
       </button>

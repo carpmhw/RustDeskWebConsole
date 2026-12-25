@@ -81,7 +81,8 @@ onBeforeUnmount(() => document.removeEventListener('fullscreenchange', fullscree
             <div class="console-toolbar-essential"><slot name="essential" /></div>
           </div>
         </div>
-        <div class="console-workspace-status"><slot name="status" /></div>
+        <!-- 可由程式聚焦但不進入 Tab 順序，供畫面內的按鈕消失時承接焦點。 -->
+        <div class="console-workspace-status" tabindex="-1"><slot name="status" /></div>
         <div class="console-workspace-surface"><slot /></div>
       </div>
     </section>

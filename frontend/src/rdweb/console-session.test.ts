@@ -6,6 +6,7 @@ import {
   type AuthIdentity,
 } from './console-session'
 import { AttemptLifecycle } from './attempt-lifecycle'
+import { closedTerminal } from './terminal'
 import { HttpError } from '../api/client'
 import type { AuthPhase, SessionUser } from '../api/types'
 import type { TargetRow } from '../api/management'
@@ -452,5 +453,127 @@ it('freezes the snapshot on terminal failure and resets it on manual restart', a
   await flush()
   f.clock(95000)
   expect(f.c.quality()).toMatchObject({ elapsedMs: 100, lastReason: null })
+  f.c.dispose()
+})
+
+// 失敗診斷保留最後有效階段；等待畫面逾時不得說成登入失敗，首次失敗只算一次嘗試。
+it('diagnoses the last confirmed stage of a failed attempt', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  const revision = f.lives[0]!.handle.revision
+  expect(f.c.diagnosis()).toBeNull()
+  for (const phase of ['awaiting_ready', 'awaiting_login', 'awaiting_video'] as const)
+    f.c.phase(revision, phase)
+  await f.end(0, { cause: 'fatal', code: 'video_timeout' })
+  expect(f.c.diagnosis()).toMatchObject({
+    stage: 'awaiting_video',
+    code: 'video_timeout',
+    attempts: 1,
+  })
+  f.c.dispose()
+})
+// 授權階段被拒時尚未開啟通道；開啟後失敗則只能確認在建立通道。
+it('separates authorization failures from channel failures', async () => {
+  const f = fixture()
+  f.auth.respond = async () => {
+    throw new HttpError('private arbitrary detail', 403)
+  }
+  f.c.start(id)
+  await flush()
+  expect(f.c.diagnosis()).toMatchObject({ stage: 'authorizing', code: 'connection_failed' })
+  const second = fixture()
+  second.c.start(id)
+  await flush()
+  await second.end(0, { cause: 'temporary', code: 'connection_timeout' })
+  expect(second.c.diagnosis()).toMatchObject({ stage: 'channel', code: 'connection_timeout' })
+  f.c.dispose()
+  second.c.dispose()
+})
+// 重試期間沒有診斷；舊嘗試晚到的階段無效，耗盡後次數與既有上限一致並保留最近分類。
+it('waits for the retry policy and ignores stale revisions before diagnosing', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  const first = f.lives[0]!.handle.revision
+  f.c.phase(first, 'streaming')
+  await f.end(0)
+  expect(f.states.at(-1)?.phase).toBe('waiting')
+  expect(f.c.diagnosis()).toBeNull()
+  await f.time(2000)
+  await f.end(1)
+  await f.time(7000)
+  await f.end(2)
+  await f.time(17000)
+  f.c.phase(f.lives[3]!.handle.revision, 'verifying_identity')
+  f.c.phase(first, 'streaming')
+  await f.end(3, { cause: 'temporary', code: 'connection_timeout' })
+  expect(f.host.open).toHaveBeenCalledTimes(4)
+  expect(f.states.at(-1)).toMatchObject({ code: 'reconnect_exhausted', attempt: 3 })
+  expect(f.c.diagnosis()).toMatchObject({
+    stage: 'identity',
+    code: 'connection_timeout',
+    attempts: 4,
+  })
+  f.c.dispose()
+})
+// 撤權、到期與管理員中斷是最終原因：立即停止、不再排重試，也不被耗盡碼取代。
+it('reports governance terminals immediately without another attempt', async () => {
+  for (const [close, code] of [
+    [1008, 'access_revoked'],
+    [4001, 'time_limit'],
+    [4002, 'terminated'],
+  ] as const) {
+    const f = fixture()
+    f.c.start(id)
+    await flush()
+    f.c.phase(f.lives[0]!.handle.revision, 'streaming')
+    await f.end(0)
+    await f.time(2000)
+    f.c.phase(f.lives[1]!.handle.revision, 'streaming')
+    await f.end(1, closedTerminal(close, false))
+    expect(f.c.diagnosis()).toMatchObject({ stage: 'streaming', code, attempts: 2 })
+    await f.time(200000)
+    expect(f.host.open).toHaveBeenCalledTimes(2)
+    f.c.dispose()
+  }
+})
+// 主動結束、重新開始與身分改變都清空診斷，晚到終態不得復原。
+it('clears the diagnosis on stop, restart and identity change', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  f.c.cancel()
+  await flush()
+  expect(f.c.diagnosis()).toBeNull()
+  f.c.start(id)
+  await flush()
+  await f.end(1, { cause: 'fatal', code: 'crypto_failed' })
+  expect(f.c.diagnosis()).not.toBeNull()
+  f.c.start(id)
+  expect(f.c.diagnosis()).toBeNull()
+  await flush()
+  await f.end(2, { cause: 'fatal', code: 'crypto_failed' })
+  expect(f.c.diagnosis()).not.toBeNull()
+  f.c.authChanged({ phase: 'anonymous', id: null, role: null, mfa: false })
+  expect(f.c.diagnosis()).toBeNull()
+  f.c.dispose()
+})
+// 失敗後切到其他分頁求助再回來，原因與時間必須還在；切換自動重連開關亦同。
+it('keeps the diagnosis while the page is hidden or auto reconnect is toggled', async () => {
+  const f = fixture()
+  f.c.start(id)
+  await flush()
+  f.c.phase(f.lives[0]!.handle.revision, 'streaming')
+  await f.end(0)
+  await f.time(2000)
+  await f.end(1, { cause: 'fatal', code: 'access_revoked' })
+  const value = f.c.diagnosis()
+  expect(value).toMatchObject({ code: 'access_revoked', attempts: 2 })
+  f.c.setVisible(false)
+  f.c.setVisible(true)
+  f.c.setEnabled(false)
+  f.c.setEnabled(true)
+  expect(f.c.diagnosis()).toBe(value)
   f.c.dispose()
 })
