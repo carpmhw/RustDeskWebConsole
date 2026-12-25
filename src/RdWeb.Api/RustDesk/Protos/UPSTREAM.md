@@ -13,6 +13,7 @@ RustDesk client `1.4.2` 的 `libs/hbb_common` gitlink 為
 來源：`https://github.com/rustdesk/hbb_common/tree/334641686c731631fc51524bb2aa2ec2773069ee/protos`。
 `Upstream.targets` 在首次 build 下載完整未修改檔案到 `obj/upstream-protos`，
 每次 build 驗證 SHA-256，由 Grpc.Tools 生成 C#；需允許連線至 raw.githubusercontent.com。
+下載使用系統的 `curl`（7.83 以上；SDK 映像已內建），失敗時最多重試 3 次、每次間隔 5 秒。
 離線環境可預先放入上述路徑，仍需通過相同雜湊。
 不使用 master；2026-10-08 master 已移除 message.proto，不能作為此 client 的規格。
 此選擇代表生成基準，不代表真實連線相容性已驗收。

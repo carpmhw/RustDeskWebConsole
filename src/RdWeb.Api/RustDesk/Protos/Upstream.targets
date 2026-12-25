@@ -2,6 +2,9 @@
   <PropertyGroup>
     <UpstreamProtoDirectory>$(MSBuildProjectDirectory)/obj/upstream-protos</UpstreamProtoDirectory>
     <UpstreamProtoUrl>https://raw.githubusercontent.com/rustdesk/hbb_common/334641686c731631fc51524bb2aa2ec2773069ee/protos</UpstreamProtoUrl>
+    <UpstreamProtoRetryDelaySeconds>5</UpstreamProtoRetryDelaySeconds>
+    <!-- 內建 DownloadFile 的 Retries 只涵蓋 500／408 與傳輸中斷，遇 503／429 會直接失敗；改用 curl 對任何下載失敗有限次重試。 -->
+    <UpstreamProtoCurl>curl --fail --silent --show-error --location --remove-on-error --max-time 100 --retry 3 --retry-delay $(UpstreamProtoRetryDelaySeconds) --retry-all-errors</UpstreamProtoCurl>
   </PropertyGroup>
   <ItemGroup>
     <Protobuf Include="$(UpstreamProtoDirectory)/rendezvous.proto" ProtoRoot="$(UpstreamProtoDirectory)" GrpcServices="None" />
@@ -9,8 +12,9 @@
   </ItemGroup>
   <!-- 保留完整上游規格，只快取到 obj；每次建置皆驗證固定 SHA-256。 -->
   <Target Name="FetchPinnedRustDeskProtos" BeforeTargets="PrepareForBuild">
-    <DownloadFile SourceUrl="$(UpstreamProtoUrl)/rendezvous.proto" DestinationFolder="$(UpstreamProtoDirectory)" Condition="!Exists('$(UpstreamProtoDirectory)/rendezvous.proto')" Retries="2" />
-    <DownloadFile SourceUrl="$(UpstreamProtoUrl)/message.proto" DestinationFolder="$(UpstreamProtoDirectory)" Condition="!Exists('$(UpstreamProtoDirectory)/message.proto')" Retries="2" />
+    <MakeDir Directories="$(UpstreamProtoDirectory)" />
+    <Exec Command="$(UpstreamProtoCurl) --output &quot;$(UpstreamProtoDirectory)/rendezvous.proto&quot; &quot;$(UpstreamProtoUrl)/rendezvous.proto&quot;" Condition="!Exists('$(UpstreamProtoDirectory)/rendezvous.proto')" IgnoreStandardErrorWarningFormat="true" />
+    <Exec Command="$(UpstreamProtoCurl) --output &quot;$(UpstreamProtoDirectory)/message.proto&quot; &quot;$(UpstreamProtoUrl)/message.proto&quot;" Condition="!Exists('$(UpstreamProtoDirectory)/message.proto')" IgnoreStandardErrorWarningFormat="true" />
     <GetFileHash Files="$(UpstreamProtoDirectory)/rendezvous.proto" Algorithm="SHA256">
       <Output TaskParameter="Hash" PropertyName="RendezvousHash" />
     </GetFileHash>
