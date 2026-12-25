@@ -118,6 +118,7 @@ if [[ "$*" == *' exec '* ]]; then echo public-fixture; exit 0; fi
 printf '%s\\n' "$scope action:$*" >> "$STUB_CALLS"
 if [[ "\${STUB_CONSOLE_DOWN_FAIL:-0}" == 1 && "$scope" == console && "$*" == *' down' ]]; then exit 1; fi
 if [[ "\${STUB_BUILD_FAIL:-0}" == 1 && "$*" == *' build'* ]]; then exit 1; fi
+if [[ "\${STUB_CONSOLE_BUILD_FAIL:-0}" == 1 && "$scope" == console && "$*" == *' build' ]]; then exit 1; fi
 `,
     { mode: 0o700 },
   )
@@ -346,6 +347,27 @@ for (const script of [
         'playwright:/a/b/c/strip',
       ],
     )
+  })
+}
+
+// 建置失敗由 errexit 直接離開函數，與 suite 失敗的 exit 路徑不同；清理仍須關閉兩個自有 stack。
+for (const script of [
+  'frontend/e2e/scripts/test-m3b3-input.sh',
+  'frontend/e2e/scripts/test-m3b3-reconnect.sh',
+]) {
+  test('console build failure still cleans owned stacks: ' + script, () => {
+    const result = run({ STUB_CONSOLE_BUILD_FAIL: '1' }, script)
+    assert.equal(result.status, 1, result.output)
+    assert.doesNotMatch(result.output, /unbound variable|未綁定的變數/)
+    assert.equal(result.calls.includes('playwright:'), false)
+    for (const scope of ['official', 'console'])
+      assert.equal(
+        result.calls
+          .split('\n')
+          .filter((line) => line.startsWith(scope + ' action:') && line.endsWith(' down')).length,
+        1,
+        scope,
+      )
   })
 }
 
