@@ -606,3 +606,155 @@ for (const locale of ['zh-TW', 'en'] as const) {
     await center(page)
   })
 }
+
+// 以公開替身取代系統剪貼簿，只記錄寫入內容；reject 模擬瀏覽器拒絕且例外帶有識別資料。
+async function stubClipboard(page: Page, reject: boolean): Promise<void> {
+  await page.addInitScript((fail) => {
+    const writes: string[] = []
+    Object.assign(window, { publicWrites: writes })
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (value: string) => {
+          if (fail) return Promise.reject(new Error('192.0.2.10 public-target'))
+          writes.push(value)
+          return Promise.resolve()
+        },
+        readText: () => Promise.reject(new Error('unexpected read')),
+      },
+    })
+  }, reject)
+}
+// 只讀公開替身的寫入紀錄。
+function writes(page: Page): Promise<string[]> {
+  return page.evaluate(() => (window as unknown as { publicWrites: string[] }).publicWrites)
+}
+
+for (const locale of ['zh-TW', 'en'] as const) {
+  // 等待畫面逾時指向桌面與擷取權限，通道失敗不指認伺服器；兩者都不得歸咎密碼。
+  test(`connection diagnosis explains the stage and next step: ${locale}`, async ({ page }) => {
+    await page.addInitScript((value) => localStorage.setItem('rdweb.locale', value), locale)
+    await page.goto(fixture + '&diagnostics')
+    const panel = page.getByTestId('console-diagnostics')
+    await expect(panel).toHaveCount(0)
+    const text = {
+      'zh-TW': {
+        video: ['已完成登入，停在等待受控端影像', '影像或呈現等待逾時', '擷取權限'],
+        channel: ['建立通道失敗', '目前無法確定'],
+        exhausted: ['建立通道失敗', '建立安全連線逾時'],
+        revoked: ['存取權限已變更', '管理員'],
+        password: /密碼/,
+      },
+      en: {
+        video: ['Signed in, then stopped waiting for peer video', 'timed out', 'capture'],
+        channel: ['Could not set up the channel', 'cannot be determined'],
+        exhausted: ['Could not set up the channel', 'timed out'],
+        revoked: ['Access changed', 'administrator'],
+        password: /password/i,
+      },
+    }[locale]
+    for (const name of ['video', 'channel', 'exhausted', 'revoked'] as const) {
+      await page.getByTestId(`public-fail-${name}`).click()
+      for (const expected of text[name]) await expect(panel).toContainText(expected)
+      await expect(panel).not.toContainText(text.password)
+      await expect(panel).not.toContainText('consoleUI.')
+    }
+  })
+}
+
+// 鍵盤可完成複製與重新連線；複製與預覽逐字相同，不送出遠端按鍵，重連後焦點不遺失且內容清空。
+test('connection diagnosis copies the exact preview and restores focus', async ({ page }) => {
+  await stubClipboard(page, false)
+  await page.goto(fixture + '&diagnostics')
+  await page.getByTestId('public-fail-exhausted').click()
+  const preview = page.getByTestId('console-diagnostics-preview')
+  const summary =
+    'stage: channel\ncode: connection_timeout\nattempts: 4\nat_utc: 2026-12-25T01:02:03.000Z'
+  expect(await preview.textContent()).toBe(summary)
+  expect(await writes(page)).toEqual([])
+  const copy = page.getByTestId('console-diagnostics-copy')
+  await copy.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText('已複製到本機剪貼簿。')
+  expect(await writes(page)).toEqual([summary])
+  await expect(copy).toBeFocused()
+  // 換成另一次失敗後，上一次的複製結果不得沿用。
+  await page.getByTestId('public-fail-video').click()
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText('')
+  await page.getByTestId('console-retry').focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByTestId('public-restarts')).toHaveText('1')
+  await expect(page.getByTestId('console-diagnostics')).toHaveCount(0)
+  expect(
+    await page.evaluate(() => document.activeElement?.closest('.console-stage') !== null),
+  ).toBe(true)
+  expect((await state(page)).keys).toBe(0)
+  expect(await writes(page)).toHaveLength(1)
+})
+
+// 未知例外與拒絕寫入：預覽只剩固定分類，明說失敗並保留可手動選取的文字，不洩漏原始例外。
+test('connection diagnosis hides unknown errors and reports a rejected copy', async ({ page }) => {
+  await stubClipboard(page, true)
+  await page.goto(fixture + '&diagnostics')
+  await page.getByTestId('public-fail-private').click()
+  await page.getByTestId('console-diagnostics-copy').click()
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText(
+    '複製失敗，請手動選取上方文字。',
+  )
+  expect(await page.getByTestId('console-diagnostics-preview').textContent()).toBe(
+    'stage: unknown\ncode: unknown\nattempts: 1\nat_utc: 2026-12-25T01:02:03.000Z',
+  )
+  const body = await page.locator('body').textContent()
+  for (const secret of ['192.0.2.10', '123456789']) expect(body).not.toContain(secret)
+})
+
+// 複製結果晚於重新連線才回來時，不得在新的失敗上顯示成功。
+test('connection diagnosis ignores a copy that settles after a restart', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: () =>
+          new Promise<void>((resolve) => Object.assign(window, { publicSettle: resolve })),
+      },
+    })
+  })
+  await page.goto(fixture + '&diagnostics')
+  await page.getByTestId('public-fail-channel').click()
+  await page.getByTestId('console-diagnostics-copy').click()
+  await page.getByTestId('public-fail-video').click()
+  await page.evaluate(() => (window as unknown as { publicSettle: () => void }).publicSettle())
+  await expect(page.getByTestId('console-diagnostics-preview')).toContainText('video_timeout')
+  await expect(page.getByTestId('console-diagnostics-result')).toHaveText('')
+})
+
+for (const locale of ['zh-TW', 'en'] as const) {
+  // 窄螢幕全螢幕仍可讀到完整內容並操作複製、重連與中斷入口，不造成頁面橫向溢出。
+  test(`connection diagnosis stays reachable on a narrow fullscreen: ${locale}`, async ({
+    page,
+  }) => {
+    await stubClipboard(page, false)
+    await page.addInitScript((value) => localStorage.setItem('rdweb.locale', value), locale)
+    await page.setViewportSize({ width: 375, height: 600 })
+    await page.goto(fixture + '&diagnostics')
+    // 診斷疊在畫面上，不得擠動遠端畫面；懸浮把手也不得壓住內容。
+    const viewport = page.getByTestId('console-viewport')
+    const before = await viewport.boundingBox()
+    await page.getByTestId('public-fail-video').click()
+    const panel = page.getByTestId('console-diagnostics')
+    await expect(panel).toBeVisible()
+    expect(await viewport.boundingBox()).toEqual(before)
+    await page.getByTestId('console-fullscreen').click()
+    await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true)
+    const handle = (await page.getByTestId('console-toolbar-toggle').boundingBox())!
+    const box = (await panel.boundingBox())!
+    const view = (await viewport.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(handle.x + handle.width)
+    expect(box.y).toBeGreaterThanOrEqual(view.y)
+    expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height)
+    await page.getByTestId('console-diagnostics-copy').click()
+    expect(await writes(page)).toHaveLength(1)
+    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true)
+    expect(await pageOverflows(page)).toBe(false)
+    await page.getByTestId('console-retry').click()
+    await expect(panel).toHaveCount(0)
+  })
+}

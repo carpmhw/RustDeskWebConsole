@@ -17,6 +17,14 @@ import type { ReconnectProxy } from './reconnect-proxy-types'
 
 // 各案各自隔離backend資料與quota；不降低正式限制或重置同案中的auth／KV。
 test.beforeEach(() => resetStack())
+// 正式主控台的診斷須與最終原因一致；預覽只有四個固定欄位，不含目標、帳號或位址。
+async function expectDiagnosis(page: Page, stage: string, code: string): Promise<void> {
+  await expect(page.getByTestId('console-diagnostics-preview')).toHaveText(
+    new RegExp(
+      `^stage: ${stage}\\s+code: ${code}\\s+attempts: [1-4]\\s+at_utc: \\d{4}-\\d\\d-\\d\\dT[\\d:.]+Z$`,
+    ),
+  )
+}
 
 // 純auth安全案不建立target／observer，也不先做其他正式login。
 async function authContext(): Promise<APIRequestContext> {
@@ -293,6 +301,8 @@ test('retry rate limit stops reconnect', async ({
       }),
     )
     await expect(remote.locator('[data-error-code="rate_limited"]')).toBeVisible({ timeout: 15000 })
+    // 重試在登入輔助被限流，停在登入階段；最終原因取代先前的網路中斷。
+    await expectDiagnosis(remote, 'login', 'rate_limited')
     expect(limited).toBe(1)
     await expect(remote.getByTestId('console-reconnect')).toHaveCount(0)
     await expect.poll(/* 所有Worker都須真正關閉。 */ () => resources.closed).toBe(resources.opened)
@@ -416,6 +426,7 @@ for (const change of ['revoked permission', 'deactivated user'] as const) {
         )
       }
       await expect(remote.getByTestId('console-reconnect')).toHaveCount(0)
+      await expectDiagnosis(remote, 'streaming', 'access_revoked')
       await expect
         .poll(/* 後端政策關閉須直接觀測為原生1008。 */ () => closeCodes(remote!))
         .toEqual([1008])
@@ -532,6 +543,10 @@ for (const end of ['admin terminate', 'time limit', 'idle timeout'] as const) {
         timeout: end === 'time limit' ? 60_000 : 10_000,
       })
       await expect(remote.getByTestId('console-reconnect')).toHaveCount(0)
+      // 閒置是本機主動結束，已有專屬說明，不列為連線失敗。
+      if (end === 'idle timeout')
+        await expect(remote.getByTestId('console-diagnostics')).toHaveCount(0)
+      else await expectDiagnosis(remote, 'streaming', code)
       // 後端結束的代碼須直接觀測為原生 close code；閒置由瀏覽器關閉，改以後端稽核的 Idle 證明收到 4003。
       if (end !== 'idle timeout')
         await expect

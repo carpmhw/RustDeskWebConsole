@@ -2,7 +2,9 @@
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import ConsoleWorkspace from '../../src/components/ConsoleWorkspace.vue'
 import SessionQuality from '../../src/components/SessionQuality.vue'
+import ConnectionDiagnostics from '../../src/components/ConnectionDiagnostics.vue'
 import { QualityTracker } from '../../src/rdweb/session-quality'
+import { diagnose, type ConnectionDiagnosis } from '../../src/rdweb/connection-diagnostics'
 import { usePreferencesStore } from '../../src/stores/preferences'
 import type { MeterSample } from '../../src/rdweb/media-meter'
 import type { MediaStats } from '../../src/rdweb/video-types'
@@ -32,6 +34,27 @@ const warning = ref(false)
 const infoOpen = ref(false)
 // 推進按鈕只在資訊案例顯示，避免撐高標題列而改變其他案例的畫面幾何。
 const infoControls = new URLSearchParams(location.search).has('info')
+// 合成失敗只經正式診斷入口產生；private 模擬含識別資料的原始例外，不得出現在畫面或剪貼簿。
+const failureControls = new URLSearchParams(location.search).has('diagnostics')
+const diagnosis = ref<ConnectionDiagnosis | null>(null)
+const restarts = ref(0)
+const publicFailures = {
+  video: ['awaiting_video', 'video_timeout', 1],
+  channel: ['channel', 'connection_failed', 1],
+  exhausted: ['channel', 'connection_timeout', 4],
+  revoked: ['streaming', 'access_revoked', 2],
+  private: ['unknown', 'Error: 192.0.2.10 public-target 123456789', 1],
+} as const
+// 固定時間，讓預覽可逐字比對。
+function publicFail(name: keyof typeof publicFailures): void {
+  const [stage, code, attempts] = publicFailures[name]
+  diagnosis.value = diagnose(stage, code, attempts, new Date('2026-12-25T01:02:03Z'))
+}
+// 重新連線只計次並清空診斷，不建立任何連線。
+function publicRestart(): void {
+  restarts.value++
+  diagnosis.value = null
+}
 // 套用語系偏好，沿用正式store而不另設測試語系。
 usePreferencesStore()
 const stats = ref<MediaStats | null>(null)
@@ -220,6 +243,18 @@ onBeforeUnmount(() => {
           <button type="button" data-testid="public-retry" @click="publicRetry">重試</button>
           <button type="button" data-testid="public-minute" @click="publicMinute">一分鐘</button>
         </template>
+        <template v-if="failureControls">
+          <button
+            v-for="(_, name) in publicFailures"
+            :key="name"
+            type="button"
+            :data-testid="`public-fail-${name}`"
+            @click="publicFail(name)"
+          >
+            {{ name }}
+          </button>
+          <output data-testid="public-restarts">{{ restarts }}</output>
+        </template>
       </div></template
     >
     <template #toolbar>
@@ -280,6 +315,7 @@ onBeforeUnmount(() => {
       quality="balanced"
       :active="!state.ended"
     />
+    <ConnectionDiagnostics v-if="diagnosis" :diagnosis="diagnosis" @retry="publicRestart" />
     <dialog ref="dialog" class="management-dialog" aria-label="公開文字框">
       <label>公開文字<textarea></textarea></label>
     </dialog>
