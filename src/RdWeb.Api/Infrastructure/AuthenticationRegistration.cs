@@ -39,6 +39,7 @@ public static class AuthenticationRegistration
         services.AddScoped<RdWeb.Api.RustDesk.ServerService>();
         services.AddScoped<EncryptedSecretStore>();
         services.AddScoped<RdWeb.Api.Targets.TargetPolicy>();
+        services.AddScoped<RdWeb.Api.Targets.TargetActivityQuery>();
         services.AddScoped<RdWeb.Api.Targets.TargetService>();
         services.AddScoped<RdWeb.Api.Targets.WorkspaceService>();
         services.AddScoped<RdWeb.Api.Targets.TargetSecretsService>();

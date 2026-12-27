@@ -11,16 +11,27 @@ using RdWeb.Api.Security;
 namespace RdWeb.Api.Targets;
 
 public sealed class TargetService(AppDbContext database, SessionValidator sessions, TargetPolicy policy, EncryptedSecretStore secrets, AuditWriter audits,
-    ActiveConnectionRegistry connections)
+    ActiveConnectionRegistry connections, TargetActivityQuery activities)
 {
-    // 只可見target參與count／分頁，搜尋使用EF參數化。
+    // 只可見target參與count／分頁，搜尋使用EF參數化；活動欄位只在清單提供，以當頁識別碼批次讀取。
     public async Task<object> ListAsync(ClaimsPrincipal principal, string? q, string? group, int page, int pageSize, CancellationToken ct)
     {
         var actor = await sessions.RequireAsync(principal, cancellationToken: ct);
         if (page is < 1 or > 10000 || pageSize is < 1 or > 100 || q?.Length > 128 || group?.Length > 64) throw new AuthException("invalid_request", 400);
         var query = Filter(actor, q, group); var count = await query.CountAsync(ct);
         var rows = await query.AsNoTracking().OrderBy(target => target.Name).ThenBy(target => target.Id).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        var items = new List<object>(); foreach (var target in rows) items.Add(await ViewAsync(actor, target, ct));
+        var ids = rows.Select(target => target.Id).ToList();
+        var recent = await activities.MyRecentAsync(actor, ids, ct);
+        // 其他角色不查詢也不輸出此物件，避免以空值透露欄位存在。
+        var activity = actor.Role == "admin" ? await activities.AdministratorAsync(ids, ct) : null;
+        var items = new List<object>();
+        foreach (var target in rows)
+        {
+            var view = await ViewAsync(actor, target, ct);
+            view["my_recent_at"] = recent.TryGetValue(target.Id, out var connectedAt) ? connectedAt : null;
+            if (activity != null) view["activity"] = activity[target.Id];
+            items.Add(view);
+        }
         return new { count, page, page_size = pageSize, items };
     }
     // 群組建議只取自可見集合，不受目標分頁限制；多取一筆判斷截斷，讓前端提示縮小範圍而非回傳完整清單。
@@ -126,26 +137,26 @@ public sealed class TargetService(AppDbContext database, SessionValidator sessio
         if (group != null) query = query.Where(target => target.GroupName == group); return query;
     }
     // 明確投影，password永遠不在DTO裡；is_favorite 只反映呼叫者本人的收藏。
-    private async Task<object> ViewAsync(User actor, Target target, CancellationToken ct)
+    private async Task<Dictionary<string, object?>> ViewAsync(User actor, Target target, CancellationToken ct)
     {
         var rights = await policy.RightsAsync(actor, target, ct);
         var favorite = await database.FavoriteTargets.AnyAsync(item => item.UserId == actor.Id && item.TargetId == target.Id, ct);
-        return new
+        return new()
         {
-            id = target.Id,
-            server_id = target.ServerId,
-            name = target.Name,
-            rustdesk_id = target.RustDeskId,
-            group_name = target.GroupName,
-            tags = JsonSerializer.Deserialize<string[]>(target.Tags),
-            notes = target.Notes,
-            created_by = target.CreatedBy,
-            has_password = target.PasswordSecretId.HasValue,
-            permissions = new { can_connect = rights.CanConnect, can_view_password = rights.CanViewPassword, can_edit = rights.CanEdit },
-            is_favorite = favorite,
-            version = target.Version,
-            created_at = target.CreatedAt,
-            updated_at = target.UpdatedAt
+            ["id"] = target.Id,
+            ["server_id"] = target.ServerId,
+            ["name"] = target.Name,
+            ["rustdesk_id"] = target.RustDeskId,
+            ["group_name"] = target.GroupName,
+            ["tags"] = JsonSerializer.Deserialize<string[]>(target.Tags),
+            ["notes"] = target.Notes,
+            ["created_by"] = target.CreatedBy,
+            ["has_password"] = target.PasswordSecretId.HasValue,
+            ["permissions"] = new { can_connect = rights.CanConnect, can_view_password = rights.CanViewPassword, can_edit = rights.CanEdit },
+            ["is_favorite"] = favorite,
+            ["version"] = target.Version,
+            ["created_at"] = target.CreatedAt,
+            ["updated_at"] = target.UpdatedAt
         };
     }
     // 只可新選enabled server；舊disabled metadata仍可維護。
