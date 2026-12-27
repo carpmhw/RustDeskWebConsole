@@ -68,6 +68,9 @@ for (const transport of ['tcp', 'ws']) {
       await console.reload()
       await expect(console.getByTestId('console-verified')).toBeVisible({ timeout: 45000 })
       await waitForClock(console)
+      // 測試受控端固定為官方 1.5.0；畫面須標明這是受控端自報，不當成已驗證的資訊。
+      await expect(console.getByTestId('console-verified')).toHaveText('Linux · 1.5.0')
+      await expect(console.getByText('平台與版本由受控端自報，未經驗證。')).toBeVisible()
       await expect(console.getByTestId('console-phase')).toHaveText('畫面已連線。')
       expect(wrong.length).toBe(0)
       // Keys/proofs不在storage，斷言只欄名或布林，不回顯值。

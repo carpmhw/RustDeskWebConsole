@@ -25,6 +25,7 @@ export const messages = {
       fullscreenUnavailable: '此瀏覽器無法啟用全螢幕，影像連線仍持續。',
       end: '結束連線',
       connected: '畫面已連線。',
+      peerReported: '平台與版本由受控端自報，未經驗證。',
       fps: '實際呈現 {count} FPS',
       fpsPending: '實際呈現 FPS 量測中',
       info: {
@@ -665,6 +666,7 @@ export const messages = {
       fullscreenUnavailable: 'Full screen is unavailable. The video connection remains active.',
       end: 'End connection',
       connected: 'Video connected.',
+      peerReported: 'Platform and version are reported by the remote device and not verified.',
       fps: '{count} presented FPS',
       fpsPending: 'Measuring presented FPS',
       info: {

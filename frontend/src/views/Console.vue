@@ -600,6 +600,7 @@ onBeforeUnmount(() => {
       <div v-if="summary" data-testid="console-verified">
         <p>{{ summary.platform }} · {{ summary.version }}</p>
       </div>
+      <p v-if="summary" class="field-hint">{{ t('consoleUI.peerReported') }}</p>
       <p v-if="phase === 'streaming'" data-testid="console-streaming" aria-hidden="true">
         {{ t('consoleUI.connected') }}
       </p>
