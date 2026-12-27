@@ -47,11 +47,23 @@ export interface TargetRow {
   created_at: string
   updated_at: string
 }
+// 管理員摘要：as_of 是查詢當時的快照；結果只代表橋接如何結束，不代表目標在線或登入成功。
+export interface TargetActivitySummary {
+  as_of: string
+  active_count: number
+  last_end_at: string | null
+  last_end_result: 'Success' | 'Failure' | null
+}
+// 活動欄位只在清單回應提供；activity 僅管理員收到，其他角色整個欄位不存在。
+export interface TargetListRow extends TargetRow {
+  my_recent_at: string | null
+  activity?: TargetActivitySummary
+}
 export interface TargetPage {
   count: number
   page: number
   page_size: number
-  items: TargetRow[]
+  items: TargetListRow[]
 }
 // 本人工作區摘要：只含可見目標的顯示欄位與目前連線能力，不含名稱快照以外的資料。
 export interface WorkspaceTarget {

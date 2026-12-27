@@ -6,8 +6,15 @@ import { usePreferencesStore } from '../stores/preferences'
 import { formatTimestamp } from '../utils/dateTime'
 import { placePopover } from '../utils/popover'
 import { takePendingTargetSearch } from '../utils/targetSearch'
-import type { AvailableServer, TargetGroups, TargetPage, TargetRow } from '../api/management'
+import type {
+  AvailableServer,
+  TargetGroups,
+  TargetListRow,
+  TargetPage,
+  TargetRow,
+} from '../api/management'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import TargetActivity from '../components/TargetActivity.vue'
 import TargetEditor from '../components/TargetEditor.vue'
 import TargetPermissions from '../components/TargetPermissions.vue'
 import TargetReveal from '../components/TargetReveal.vue'
@@ -17,7 +24,7 @@ const auth = useAuthStore()
 const preferences = usePreferencesStore()
 // 連續輸入群組時等停頓才查詢，避免佔用目標端點有限的並發額度。
 const GROUP_SUGGEST_DELAY = 250
-const rows = ref<TargetRow[]>([])
+const rows = ref<TargetListRow[]>([])
 const servers = ref<AvailableServer[]>([])
 const count = ref(0)
 const page = ref(1)
@@ -57,7 +64,9 @@ const loadErrorText = computed(() => describe(loadError.value))
 const activeFilters = computed(() => (applied.value.q ? 1 : 0) + (applied.value.group ? 1 : 0))
 // 讀取中暫停舊列的選取與管理操作，避免以即將被取代的 Version 送出。
 const rowsLocked = computed(() => busy.value || status.value === 'loading')
-const columns = computed(() => (writer.value ? 9 : 8))
+const columns = computed(() => (writer.value ? 10 : 9))
+// 同一次回應的快照時間相同，只在清單上方標示一次；沒有管理摘要時不顯示。
+const activityAsOf = computed(() => rows.value[0]?.activity?.as_of ?? null)
 // 錯誤碼只對應已翻譯分類，未知碼一律顯示服務不可用。
 function describe(code: string | null): string {
   return t(te('errors.' + code) ? 'errors.' + code : 'errors.service_unavailable')
@@ -541,6 +550,16 @@ onBeforeUnmount(() => {
       <p class="list-status" role="status">
         {{ status === 'loading' ? t('targetUI.loading') : '' }}
       </p>
+      <p v-if="rows.length" class="field-hint target-activity-hint">
+        {{ t('targetUI.myRecentHint')
+        }}<span v-if="activityAsOf" data-testid="target-activity-as-of">
+          {{
+            t('targetUI.activityHint', {
+              time: formatTimestamp(activityAsOf, preferences.timeZone, preferences.locale),
+            })
+          }}</span
+        >
+      </p>
       <div class="table-scroll" tabindex="0" role="region" :aria-label="t('targets')">
         <table
           class="management-table target-table"
@@ -556,6 +575,7 @@ onBeforeUnmount(() => {
               <th>{{ t('targetUI.group') }}</th>
               <th class="target-secondary">{{ t('targetUI.passwordState') }}</th>
               <th class="target-secondary">{{ t('targetUI.updated') }}</th>
+              <th class="target-secondary">{{ t('targetUI.activity') }}</th>
               <th class="target-more">{{ t('targetUI.details') }}</th>
               <th>{{ t('manage.actions') }}</th>
             </tr>
@@ -576,6 +596,9 @@ onBeforeUnmount(() => {
                 {{ row.name
                 }}<small v-if="row.tags.length" class="muted target-tags">{{
                   row.tags.join(', ')
+                }}</small
+                ><small v-if="row.notes" class="muted target-notes target-secondary">{{
+                  row.notes
                 }}</small>
               </th>
               <td class="target-id" data-label="RustDesk ID">{{ row.rustdesk_id }}</td>
@@ -587,6 +610,9 @@ onBeforeUnmount(() => {
                 {{ t(row.has_password ? 'targetUI.hasPassword' : 'targetUI.noPassword') }}
               </td>
               <td class="target-secondary">{{ updated(row) }}</td>
+              <td class="target-secondary target-activity">
+                <dl class="target-activity-list"><TargetActivity :row="row" /></dl>
+              </td>
               <td class="target-more">
                 <details>
                   <summary>
@@ -607,6 +633,11 @@ onBeforeUnmount(() => {
                     <div>
                       <dt>{{ t('targetUI.updated') }}</dt>
                       <dd>{{ updated(row) }}</dd>
+                    </div>
+                    <TargetActivity :row="row" />
+                    <div v-if="row.notes">
+                      <dt>{{ t('manage.notes') }}</dt>
+                      <dd class="target-notes-text">{{ row.notes }}</dd>
                     </div>
                   </dl>
                 </details>
