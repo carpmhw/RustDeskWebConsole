@@ -138,12 +138,12 @@ test('quick search shortcut focuses search without capturing editable input', as
     const admin: string[] = []
     // 只記錄管理 API 路徑，不擷取內容。
     page.on('request', (request) => {
-      if (new URL(request.url()).pathname.endsWith('/api/v1/connections'))
+      if (/\/api\/v1\/(connections|admin\/.*)$/.test(new URL(request.url()).pathname))
         admin.push(request.method())
     })
     await loginUi(page, fixture.user.username)
     await expect(page.getByTestId('workspace-summary')).toBeVisible()
-    await expect(page.getByTestId('workspace-active')).toHaveCount(0)
+    await expect(page.getByTestId('operations-overview')).toHaveCount(0)
     const search = page.getByLabel('快速搜尋目標', { exact: true })
     await expect(page.locator('#overview-search-hint kbd')).toHaveText('/')
     // 組字中的 `/` 不攔截。

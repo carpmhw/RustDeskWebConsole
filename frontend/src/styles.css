@@ -1803,6 +1803,33 @@ textarea {
   font-size: var(--fs-xs);
   font-weight: 400;
 }
+.operations-table caption {
+  padding: var(--space-3) var(--space-4);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-align: start;
+}
+.operations-table td {
+  font-variant-numeric: tabular-nums;
+}
+.operations-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr));
+  gap: var(--space-4);
+}
+.operations-columns > div {
+  min-width: 0;
+}
+.operations-columns h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+.operations-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--soft-line);
+}
 .workspace-list {
   display: grid;
   margin: 0;

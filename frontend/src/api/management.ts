@@ -65,6 +65,30 @@ export interface TargetPage {
   page_size: number
   items: TargetListRow[]
 }
+// 管理員維運摘要：時間皆為 UTC；server_tests 是過去的手動測試，不代表目前狀態。
+export interface OperationsSummary {
+  as_of: string
+  user_count: number
+  target_count: number
+  active_count: number
+  login_failures_24h: number
+  buckets: Array<{
+    from: string
+    to: string
+    connections_started: number
+    login_failures: number
+  }>
+  events: Array<{ time: string; action: string; result: 'Success' | 'Failure' }>
+  server_tests: {
+    total: number
+    items: Array<{
+      id: string
+      name: string
+      tested_at: string | null
+      result: 'Success' | 'Failure' | null
+    }>
+  }
+}
 // 本人工作區摘要：只含可見目標的顯示欄位與目前連線能力，不含名稱快照以外的資料。
 export interface WorkspaceTarget {
   id: string
