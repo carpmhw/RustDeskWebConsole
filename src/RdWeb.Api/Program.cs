@@ -54,6 +54,7 @@ public partial class Program
         SettingsEndpoints.Map(app);
         AuditEndpoints.Map(app);
         ConnectionAdminEndpoints.Map(app);
+        OperationsSummaryEndpoints.Map(app);
         ServerEndpoints.Map(app);
         TargetEndpoints.Map(app);
         WorkspaceEndpoints.Map(app);
