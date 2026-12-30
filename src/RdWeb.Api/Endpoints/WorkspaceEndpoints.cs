@@ -9,7 +9,7 @@ public static class WorkspaceEndpoints
     // 本人工作區沿用完整登入、Origin／JSON 檢查與限流；路由不接受使用者識別，所有者由登入身分決定。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/me/workspace").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("auth-work");
+        var group = app.MapGroup("/api/v1/me/workspace").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("api-work");
         group.MapGet("/", GetAsync);
         group.MapPut("/favorites/{id:guid}", AddFavoriteAsync); group.MapDelete("/favorites/{id:guid}", RemoveFavoriteAsync);
         group.MapPost("/recent/{id:guid}", TouchRecentAsync); group.MapDelete("/recent", ClearRecentAsync);

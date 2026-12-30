@@ -7,16 +7,18 @@ namespace RdWeb.Api.Endpoints;
 
 public static class AuthEndpoints
 {
-    // 認證 request 共用來源／驗證／背壓規則。
+    // 認證 request 共用來源與驗證規則；提交帳密或驗證碼的操作另用登入容量，尖峰時不影響已登入者換發與讀取。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/auth").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("auth-work");
-        group.MapGet("/login-config", LoginConfig); group.MapPost("/login", LoginAsync); group.MapPost("/refresh", RefreshAsync); group.MapPost("/logout", LogoutAsync);
+        var group = app.MapGroup("/api/v1/auth").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("api-work");
+        group.MapGet("/login-config", LoginConfig); group.MapPost("/refresh", RefreshAsync); group.MapPost("/logout", LogoutAsync);
         group.MapGet("/csrf", CsrfAsync); group.MapGet("/me", MeAsync).RequireAuthorization();
-        group.MapPost("/password", ChangePasswordAsync).RequireAuthorization();
         group.MapGet("/sessions", SessionsAsync).RequireAuthorization();
         group.MapPost("/sessions/revoke-others", RevokeOthersAsync).RequireAuthorization();
-        MfaEndpoints.Map(group);
+        var credentials = app.MapGroup("/api/v1/auth").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("credential-work");
+        credentials.MapPost("/login", LoginAsync);
+        credentials.MapPost("/password", ChangePasswordAsync).RequireAuthorization();
+        MfaEndpoints.Map(credentials);
     }
 
     // JSON 不回 refresh 明文，僅以受限 cookie 保存。

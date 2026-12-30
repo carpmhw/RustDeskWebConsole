@@ -9,7 +9,7 @@ public static class ServerEndpoints
     // 伺服器管理繼承既有Bearer／Origin／驗證與有界request規則。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/servers").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("auth-work");
+        var group = app.MapGroup("/api/v1/servers").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("api-work");
         group.MapGet("/", ListAsync); group.MapGet("/{id:guid}", GetAsync); group.MapPost("/", CreateAsync);
         group.MapGet("/available", AvailableAsync);
         group.MapPut("/{id:guid}", UpdateAsync); group.MapDelete("/{id:guid}", DeleteAsync); group.MapGet("/{id:guid}/connection-test", ProbeAsync);

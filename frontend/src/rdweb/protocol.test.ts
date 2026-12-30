@@ -172,6 +172,64 @@ function peerFixture(
   }
 }
 
+// 平台與版本是受控端自報的字串：只截短為 64 字並原樣交給純文字呈現，不驗證真偽，也不含主機名稱或使用者名稱。
+it.each([
+  ['Linux 固定版本', 'Linux', '1.4.2', 'Linux', '1.4.2'],
+  ['Windows 固定版本', 'Windows', '1.5.0', 'Windows', '1.5.0'],
+  ['異常長度', 'L'.repeat(10000), '9'.repeat(10000), 'L'.repeat(64), '9'.repeat(64)],
+  ['非預期文字', '<img src=x>', 'not-a-version\n1', '<img src=x>', 'not-a-version\n1'],
+])('reports peer platform and version as bounded text: %s', async (_name, ...values) => {
+  const [platform, version, shownPlatform, shownVersion] = values
+  const peer = peerFixture(async () => new Uint8Array(32))
+  try {
+    peer.receive({ hash: { salt: 's', challenge: 'c' } }, 1n)
+    await Promise.resolve()
+    peer.receive(
+      {
+        loginResponse: {
+          peerInfo: {
+            platform,
+            version,
+            hostname: 'public-hostname',
+            username: 'public-username',
+            displays: [{ width: 320, height: 240 }],
+          },
+        },
+      },
+      2n,
+    )
+    expect(peer.errors).toEqual([])
+    expect(peer.verified).toHaveBeenCalledExactlyOnceWith({
+      display: 0,
+      width: 320,
+      height: 240,
+      platform: shownPlatform,
+      version: shownVersion,
+      displayCount: 1,
+    })
+  } finally {
+    peer.protocol.dispose()
+  }
+})
+// 缺少平台或版本即拒絕登入結果，不以預設值或推測補上。
+it.each([
+  ['platform', { version: '1.4.2' }],
+  ['version', { platform: 'Windows' }],
+])('rejects PeerInfo without %s', async (_name, fields) => {
+  const peer = peerFixture(async () => new Uint8Array(32))
+  try {
+    peer.receive({ hash: { salt: 's', challenge: 'c' } }, 1n)
+    await Promise.resolve()
+    peer.receive(
+      { loginResponse: { peerInfo: { ...fields, displays: [{ width: 320, height: 240 }] } } },
+      2n,
+    )
+    expect(peer.verified).not.toHaveBeenCalled()
+    expect(peer.errors).toEqual(['remote_login_failed'])
+  } finally {
+    peer.protocol.dispose()
+  }
+})
 // PeerInfo後保留同一cipher session，後續影像仍須依序驗MAC才派送。
 it('keeps encrypted media active after authenticated PeerInfo', async () => {
   const peer = peerFixture(async () => new Uint8Array(32))

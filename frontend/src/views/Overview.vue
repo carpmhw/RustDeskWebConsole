@@ -10,6 +10,7 @@ import { setPendingTargetSearch } from '../utils/targetSearch'
 import type { AvailableServer, Workspace, WorkspaceTarget } from '../api/management'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import HealthPanel from '../components/HealthPanel.vue'
+import OperationsOverview from '../components/OperationsOverview.vue'
 const { t, te } = useI18n()
 const auth = useAuthStore()
 const preferences = usePreferencesStore()
@@ -22,8 +23,7 @@ const showAllFavorites = ref(false)
 const showAllRecent = ref(false)
 const servers = ref<number | null>(null)
 const serversError = ref(false)
-const active = ref<number | null>(null)
-const activeError = ref(false)
+const operations = ref<InstanceType<typeof OperationsOverview> | null>(null)
 const busy = ref(false)
 const actionError = ref<string | null>(null)
 const query = ref('')
@@ -100,25 +100,8 @@ async function loadServers(signal: AbortSignal, current: number): Promise<void> 
     if (alive && current === revision && !signal.aborted) serversError.value = true
   }
 }
-// 作用中連線摘要只給管理員，一般帳號不呼叫管理 API。
-async function loadActive(signal: AbortSignal, current: number): Promise<void> {
-  try {
-    const value = await auth.request<{ items: unknown[] }>(
-      'api/v1/connections',
-      'GET',
-      undefined,
-      signal,
-    )
-    if (alive && current === revision) {
-      active.value = value.items.length
-      activeError.value = false
-    }
-  } catch {
-    if (alive && current === revision && !signal.aborted) activeError.value = true
-  }
-}
 // 進入、重新整理、重新可見與帳號切換時重讀；各區獨立失敗，舊請求一律作廢。
-// 依序讀取：後端工作類 API 有並發上限且不排隊，同時送出會讓使用者接著開的頁面收到 429。
+// 依序讀取：後端一般 API 的並發與排隊上限由全服務共用，避免單一頁面同時占用多個名額。
 function reload(): void {
   controller.abort()
   controller = new AbortController()
@@ -128,7 +111,8 @@ function reload(): void {
     await loadWorkspace(signal, current)
     if (signal.aborted) return
     await loadServers(signal, current)
-    if (isAdmin.value && !signal.aborted) await loadActive(signal, current)
+    // 維運區只在管理員畫面存在，一般帳號不呼叫管理 API。
+    if (!signal.aborted) await operations.value?.load()
   })()
 }
 // 收藏翻頁只重讀工作區，不影響其他區塊。
@@ -204,7 +188,6 @@ watch(
   (value, previous) => {
     if (value === previous) return
     workspace.value = null
-    active.value = null
     if (value) reload()
   },
 )
@@ -267,10 +250,6 @@ onBeforeUnmount(() => {
               {{ serversError ? '—' : (servers ?? '—') }}
               <small class="muted">{{ t('workspaceUI.serversHint') }}</small>
             </dd>
-          </div>
-          <div v-if="isAdmin">
-            <dt>{{ t('workspaceUI.active') }}</dt>
-            <dd data-testid="workspace-active">{{ activeError ? '—' : (active ?? '—') }}</dd>
           </div>
         </dl>
       </section>
@@ -402,6 +381,8 @@ onBeforeUnmount(() => {
           </div>
         </section>
       </div>
+      <!-- 以帳號為 key：換帳號時整個重建，不沿用前一位管理員的統計。 -->
+      <OperationsOverview v-if="isAdmin" :key="auth.user?.id" ref="operations" />
       <div class="overview-grid">
         <section class="card">
           <div class="card-header">

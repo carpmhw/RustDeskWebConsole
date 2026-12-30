@@ -9,7 +9,7 @@ public static class ConnectionAdminEndpoints
     // 作用中連線管理與其他管理群組共用 Origin／Bearer 驗證與限流。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/connections").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("auth-work").RequireAuthorization();
+        var group = app.MapGroup("/api/v1/connections").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("api-work").RequireAuthorization();
         group.MapGet("/", ListAsync); group.MapPost("/{id:guid}/terminate", TerminateAsync);
     }
     // 強制中斷指定連線。

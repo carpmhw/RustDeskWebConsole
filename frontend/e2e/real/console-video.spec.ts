@@ -5,7 +5,9 @@ import {
   openOfficialConsole,
   waitForClock,
   clockChanges,
+  installFrameMarks,
   observeConsole,
+  readFrameMarks,
 } from './fixtures'
 // 每案重建隔離DB/KV，真正配額及auth不調低。
 test.beforeEach(() => resetStack())
@@ -40,29 +42,8 @@ for (const transport of ['tcp', 'ws'] as const) {
         value: { read: denied, readText: denied, write: denied, writeText: denied },
       })
     })
-    // 只記錄取得目標的請求與首次影格繪製時間，供核對面板首幀；不保存URL、標頭或像素。
-    await page.context().addInitScript(() => {
-      const marks = { started: 0, drawn: 0 }
-      Object.assign(window, { publicFrameMarks: marks })
-      const request = window.fetch.bind(window)
-      // 每次嘗試都先取得目標；新嘗試清掉上一次的繪製時間。
-      window.fetch = (input, init) => {
-        const path = new URL(input instanceof Request ? input.url : String(input), location.href)
-          .pathname
-        if (/\/api\/v1\/targets\/[a-f0-9-]{36}$/.test(path))
-          Object.assign(marks, { started: performance.now(), drawn: 0 })
-        return request(input, init)
-      }
-      const draw = CanvasRenderingContext2D.prototype.drawImage
-      // 只觀察正式renderer交來的VideoFrame，仍呼叫原生繪製。
-      CanvasRenderingContext2D.prototype.drawImage = function (
-        this: CanvasRenderingContext2D,
-        ...args: unknown[]
-      ) {
-        Reflect.apply(draw, this, args)
-        if (args[0] instanceof VideoFrame && !marks.drawn) marks.drawn = performance.now()
-      } as typeof draw
-    })
+    // 核對面板首幀所需的頁內標記。
+    await installFrameMarks(page.context())
     const fixture = await prepareOfficialTarget(transport)
     try {
       // 本人最近連線只以正式 API 讀取目標識別，不保存名稱或其他內容。
@@ -103,12 +84,8 @@ for (const transport of ['tcp', 'ws'] as const) {
       // 面板首幀須與頁內實際繪製時間一致；容許一次Worker往返與0.1秒顯示精度。
       const info = (id: string) => consolePage.getByTestId(`console-info-${id}`)
       const expectFirstFrame = async (): Promise<string> => {
-        const measured = await consolePage.evaluate(() => {
-          const marks = (
-            window as unknown as { publicFrameMarks: { started: number; drawn: number } }
-          ).publicFrameMarks
-          return (marks.drawn - marks.started) / 1000
-        })
+        const marks = await readFrameMarks(consolePage)
+        const measured = (marks.drawn - marks.started) / 1000
         expect(measured).toBeGreaterThan(0)
         await expect(info('first-frame')).toHaveText(/^\d+\.\d 秒$/)
         const shown = (await info('first-frame').textContent())!

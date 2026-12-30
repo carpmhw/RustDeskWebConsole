@@ -93,6 +93,7 @@ jobs:
           node tools/test-clipboard-fixture-integrity.mjs
           node tools/test-fzstd-patch.mjs
           node tools/test-url-lint.mjs
+          node --test tools/test-proto-download.mjs
           (cd frontend && corepack pnpm lint)
           (cd frontend && corepack pnpm test)
           (cd frontend && corepack pnpm exec vitest run --config e2e/config/vitest.reconnect-proxy.config.ts)

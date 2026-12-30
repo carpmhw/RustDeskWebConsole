@@ -9,7 +9,7 @@ public static class UserEndpoints
     // 使用者管理與 auth 共用驗證／Origin／序列化寫入，並要求 Bearer。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/users").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("auth-work").RequireAuthorization();
+        var group = app.MapGroup("/api/v1/users").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("api-work").RequireAuthorization();
         group.MapGet("/", ListAsync); group.MapPost("/", CreateAsync); group.MapPatch("/{id:guid}", UpdateAsync);
         group.MapPost("/{id:guid}/reset-password", ResetPasswordAsync); group.MapPost("/{id:guid}/reset-totp", ResetTotpAsync);
         group.MapGet("/{id:guid}/sessions", SessionsAsync); group.MapPost("/{id:guid}/sessions/revoke", RevokeSessionsAsync);

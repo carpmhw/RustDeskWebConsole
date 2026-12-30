@@ -46,6 +46,38 @@ node --test frontend/e2e/scripts/test-e2e-layout.mjs frontend/e2e/scripts/test-m
 
 其他真實驗收入口為 `scripts/test-m3a-relay.sh`、`test-m3b1-login.sh`、`test-m3b2-video.sh`、`test-m3b3-input.sh` 與各 reconnect runner。直接呼叫 Playwright 不會自動準備官方 runtime、登入憑證或隔離服務；Windows runtime 必須由操作者透過程序環境提供。Windows 真機執行期間，受控端不得有其他控制連線，也不要操作受控端滑鼠鍵盤；記事本移動或縮放後須重新量測幾何（`scripts/measure-windows-editor-geometry.ps1`）。Windows 受控端以新版記事本進行文字 oracle 時，須先在記事本設定關閉「拼字檢查」與「自動更正」；開啟時記事本會在英文字後接空白時偶發吞掉下一個字，與 RdWeb 傳送無關。RustDesk 開源版受控端每次連線都會讓連線管理視窗搶前景，約 3 秒後自動縮小；Windows 路徑在影像就緒後固定等待 `WINDOWS_CM_SETTLE_MS`（`real/windows-timing.ts`）再操作記事本。記事本在點擊後套用 Ctrl+A 較慢，Windows oracle 的連續組合鍵之間固定間隔 `WINDOWS_CHORD_GAP_MS`，模擬真人按鍵節奏。同一點 500ms 內的連續點擊會被判為雙擊而選字，Windows oracle 首次點擊編輯區（`windowsClickAnchor`），之後的接收／貼上前改點記事本標題列空白處（`windowsTitleBarAnchor`，相距 40px），避免負載下點擊晚於 Ctrl+A 被處理而取消全選；錨點偏移依 Windows 11 記事本分頁列＋選單列、約 125% 縮放量測，版面或縮放不同須重新量測。`scripts/test-*.mjs` 包含需要 Docker、PowerShell 或真實 runtime 的診斷，不應將整個 glob 視為一般單元測試。
 
+## 效能與資源量測
+
+`tools/performance.mjs` 以隔離資源重跑固定負載，輸出終端摘要與允許欄位的 JSON 報告。報告預設寫入受 Git 忽略的 `artifacts/performance/`，不含主機名稱、位址、完整命令、畫面或憑證。此工具供人工對照，不列入 CI。
+
+```sh
+# 前端首頁入口：同設定建置三次；需先安裝 frontend 依賴
+node tools/performance.mjs bundle
+
+# 查詢：暫存 SQLite 內 1,000 目標與 100,000 筆合成稽核；需要 .NET SDK
+node tools/performance.mjs query
+
+# 閒置：以正式 compose 建置並預熱兩分鐘，再取樣至少五分鐘與五個健康週期；需要 Docker、cgroup v2 與免密碼 sudo
+node tools/performance.mjs idle --deployment single
+node tools/performance.mjs idle --deployment split
+
+# 影像：官方 Linux 受控端的真實首幀、FPS 與用量；需要 Docker、cgroup v2 與 Playwright Chromium
+node tools/performance.mjs video --resolution 1920x1080
+node tools/performance.mjs video --users 4 --samples 8
+node tools/performance.mjs video --rtt 100
+node tools/performance.mjs video --mode cycles
+node tools/performance.mjs video --mode endurance
+
+# 比較：兩側各三輪、環境與負載相同；進階實驗以 --vary 明示唯一變因
+node tools/performance.mjs compare --baseline a1.json,a2.json,a3.json --candidate b1.json,b2.json,b3.json
+```
+
+- 對照舊版時，以 `git worktree add --detach <目錄> <版本>` 建立隔離來源並安裝其前端依賴，再加上 `--source <目錄>`；不切換目前工作樹。基準與候選交替執行各三輪，期間避免其他高負載工作。
+- 退出碼：`0` 完成或可比較、`1` 失敗或中斷、`2` 參數或報告錯誤、`3` 缺少必要環境、`4` 不可比較或樣本不足。時序比較每側至少需 20 筆有效樣本，三輪同方向且差幅高於基準輪間波動才標示改善或退步。
+- 首幀從主控台取得目標開始，到真實影格首次繪製且公開時鐘內容可辨識為止；逾時計為失敗，不混入耗時。CPU 百分比以單一核心為 100%。
+- 連線間隔配合正式的登入與連線驗證限流。每位使用者每分鐘最多建立 5 次連線，`--tabs` 共用同一帳號，因此 `--tabs 4` 須搭配 `--samples 4`，否則超出的連線會計為失敗。`--mode endurance` 以一般點擊維持使用中，並由正式的八小時上限結束；`--minutes` 或 `--samples` 縮短的長時／連斷測試只供確認流程，一律標示為中斷。
+- 閒置情境使用專案 `rdweb-perf-idle`、子網 `172.31.83.0/24` 與埠 `18083`；影像情境使用埠 `18080`／`18081` 與既有測試 stack，已有同名容器時不會接管。結束後移除本次容器與暫存目錄，volumes 與 `rdweb-perf-*` 映像保留供重跑，可在確認後以 `docker image rm` 個別移除。
+
 ## 路徑與安全界線
 
 - pnpm／Vite 的工作目錄維持 `frontend/`；Playwright 設定以 `config/` 為基準選取案例，webServer 明確回到 frontend 工作目錄。

@@ -602,3 +602,184 @@ test('target list applies group search and keeps query states distinct', async (
     await fixture.context.dispose()
   }
 })
+
+// 活動欄位：本人時間、管理摘要、無紀錄、零條與讀取失敗各自分開；降級後同一帳號不再看到管理欄位。
+test('target list shows activity by role and keeps evidence states distinct', async ({ page }) => {
+  const fixture = await createFixture('admin')
+  const note = 'public-activity-note'
+  try {
+    const server = await api<{ id: string }>(
+      fixture.context,
+      'servers',
+      'POST',
+      {
+        name: 'fixture-server',
+        id_server: 'server.example:21116',
+        relay_server: 'relay.example:21117',
+        public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        transport: 'tcp',
+        enabled: true,
+        allow_private_network: false,
+        version: 0,
+      },
+      fixture.admin.access_token,
+    )
+    const ids: string[] = []
+    for (const name of ['act-used', 'act-idle']) {
+      const target = await api<{ id: string }>(
+        fixture.context,
+        'targets',
+        'POST',
+        { name, server_id: server.id, rustdesk_id: name, notes: note },
+        fixture.admin.access_token,
+      )
+      ids.push(target.id)
+      await api(
+        fixture.context,
+        `targets/${target.id}/permissions`,
+        'PUT',
+        {
+          version: 1,
+          grants: [
+            { role: 'operator', can_connect: true, can_view_password: false, can_edit: false },
+          ],
+        },
+        fixture.admin.access_token,
+      )
+    }
+    const own = await api<{ access_token: string }>(fixture.context, 'auth/login', 'POST', {
+      username: fixture.user.username,
+      password,
+    })
+    await api(fixture.context, 'me/workspace/recent/' + ids[0], 'POST', {}, own.access_token)
+    await loginUi(page, fixture.user.username)
+    await page.goto(base + '/targets')
+    const used = page.locator('tbody tr').filter({ hasText: 'act-used' })
+    const idle = page.locator('tbody tr').filter({ hasText: 'act-idle' })
+    const asOf = page.getByTestId('target-activity-as-of')
+    const stamp = /\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:\d{2}/
+    // 後端真實資料：有本人紀錄、無本人紀錄、零條連線與沒有結束紀錄。
+    await expect(used.locator('.target-activity')).toContainText('我的最近連線')
+    await expect(used.locator('.target-activity')).toContainText(stamp)
+    await expect(idle.locator('.target-activity')).not.toContainText(stamp)
+    for (const row of [used, idle]) {
+      await expect(row.locator('.target-activity')).toContainText(/作用中連線\s*0 條/)
+      await expect(row.locator('.target-activity')).toContainText(/最近橋接結束\s*無紀錄/)
+      await expect(row.locator('.target-notes')).toBeVisible()
+      await expect(row.locator('.target-notes')).toHaveText(note)
+      await expect(row.getByText('fixture-server', { exact: true }).first()).toBeVisible()
+    }
+    await expect(asOf).toContainText(stamp)
+    // 收藏與選取不影響活動欄位；重新查詢仍清除選取。
+    await used.locator('.favorite-toggle').click()
+    await expect(used.locator('.favorite-toggle')).toHaveAttribute('aria-pressed', 'true')
+    await used.locator('input[type=checkbox]').check()
+    await expect(used.locator('.target-activity')).toContainText(stamp)
+    // 管理測試環境沒有真實橋接，只替換回應中的管理摘要來檢查呈現；其餘欄位保留後端原值。
+    const ended = '2026-12-01T00:00:00Z'
+    await page.route(
+      (url) => url.pathname.endsWith('/api/v1/targets'),
+      async (route) => {
+        const response = await route.fetch()
+        const body = (await response.json()) as {
+          items: Array<{ name: string; activity: Record<string, unknown> }>
+        }
+        for (const item of body.items)
+          Object.assign(item.activity, {
+            active_count: item.name === 'act-used' ? 2 : 0,
+            last_end_at: ended,
+            last_end_result: item.name === 'act-used' ? 'Success' : 'Failure',
+          })
+        await route.fulfill({ response, json: body })
+      },
+      { times: 1 },
+    )
+    await page.getByRole('button', { name: '搜尋', exact: true }).click()
+    await expect(used.locator('.target-activity')).toContainText(/作用中連線\s*2 條/)
+    await expect(used.locator('.target-activity')).toContainText('正常結束')
+    await expect(idle.locator('.target-activity')).toContainText(/作用中連線\s*0 條/)
+    await expect(idle.locator('.target-activity')).toContainText('中斷或失敗')
+    await expect(page.locator('tbody')).not.toContainText(/在線|離線|登入成功/)
+    await expect(page.locator('tbody input[type=checkbox]:checked')).toHaveCount(0)
+    // 390px：表格欄位收合，詳細資料提供相同資訊且不超出畫面。
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(used.locator('.target-activity')).toBeHidden()
+    await expect(asOf).toBeVisible()
+    await used.locator('summary').click()
+    const details = used.locator('.target-more .target-detail-list')
+    for (const text of ['fixture-server', note, '我的最近連線', '2 條', '正常結束'])
+      await expect(details).toContainText(text)
+    const box = (await details.boundingBox())!
+    expect(box.x >= 0 && box.x + box.width <= 390).toBe(true)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    // 讀取失敗只顯示錯誤，不得被讀成無紀錄或零條。
+    await page.route(
+      (url) => url.pathname.endsWith('/api/v1/targets'),
+      (route) => route.fulfill({ status: 503, body: '' }),
+      { times: 1 },
+    )
+    await page.getByRole('button', { name: '搜尋', exact: true }).click()
+    await expect(page.locator('.target-state-row').getByRole('alert')).toBeVisible()
+    await expect(page.locator('.target-table')).not.toContainText(/無紀錄|0 條/)
+    await expect(asOf).toHaveCount(0)
+    await page.locator('.target-state-row').getByRole('button', { name: '重試' }).click()
+    await expect(used.locator('.target-activity')).toContainText(/作用中連線\s*0 條/)
+    // 較早的查詢晚到時，不得以舊的連線數覆蓋最新結果。
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let held: () => void = () => {}
+    const arrived = new Promise<void>((resolve) => (held = resolve))
+    await page.route(
+      (url) => url.pathname.endsWith('/api/v1/targets') && url.searchParams.get('q') === 'act',
+      async (route) => {
+        const response = await route.fetch()
+        const body = (await response.json()) as {
+          items: Array<{ activity: Record<string, unknown> }>
+        }
+        for (const item of body.items) item.activity.active_count = 5
+        held()
+        await gate
+        await route.fulfill({ response, json: body }).catch(() => undefined)
+      },
+    )
+    await page.getByLabel('搜尋', { exact: true }).fill('act')
+    await page.getByRole('button', { name: '搜尋', exact: true }).click()
+    await arrived
+    await page.getByLabel('搜尋', { exact: true }).fill('act-used')
+    await page.getByLabel('搜尋', { exact: true }).press('Enter')
+    await expect(page.getByText('第 1 頁 · 共 1 個目標', { exact: true })).toBeVisible()
+    const late = page.waitForResponse(
+      (response) => new URL(response.url()).searchParams.get('q') === 'act',
+    )
+    release()
+    await late
+    await expect(idle).toHaveCount(0)
+    await expect(used.locator('.target-activity')).toContainText(/作用中連線\s*0 條/)
+    await page.unrouteAll({ behavior: 'wait' })
+    // 降級即撤銷舊 session：畫面不得留下管理摘要；重新登入後回應本身就不含管理欄位。
+    await api(
+      fixture.context,
+      'users/' + fixture.user.id,
+      'PATCH',
+      { role: 'operator' },
+      fixture.admin.access_token,
+    )
+    await page.getByRole('button', { name: '搜尋', exact: true }).click()
+    await expect(page.getByText('作用中連線')).toHaveCount(0)
+    await expect(asOf).toHaveCount(0)
+    await loginUi(page, fixture.user.username)
+    const listed = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith('/api/v1/targets'),
+    )
+    await page.goto(base + '/targets')
+    const rows = ((await (await listed).json()) as { items: object[] }).items
+    expect(rows.length === 2 && rows.every((row) => !('activity' in row))).toBe(true)
+    await expect(used.locator('.target-activity')).toContainText(stamp)
+    await expect(idle.locator('.target-activity')).toContainText(/我的最近連線\s*無紀錄/)
+    await expect(page.locator('.target-table')).not.toContainText(/作用中連線|最近橋接結束/)
+    await expect(asOf).toHaveCount(0)
+  } finally {
+    await fixture.context.dispose()
+  }
+})

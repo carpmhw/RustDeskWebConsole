@@ -1223,20 +1223,40 @@ textarea {
   gap: var(--space-half);
   margin: var(--space-1) 0 0;
 }
-.target-detail-list > div {
+:is(.target-detail-list, .target-activity-list) > div {
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--space-1);
 }
-.target-detail-list dt {
+:is(.target-detail-list, .target-activity-list) dt {
   color: var(--muted);
 }
-.target-detail-list dt::after {
+:is(.target-detail-list, .target-activity-list) dt::after {
   content: '：';
 }
-.target-detail-list dd {
+:is(.target-detail-list, .target-activity-list) dd {
   margin: 0;
   overflow-wrap: anywhere;
+}
+.target-activity {
+  min-width: 14rem;
+}
+.target-activity-list {
+  margin: 0;
+}
+.target-activity-hint {
+  margin: 0;
+  padding: 0 var(--space-4) var(--space-3);
+}
+/* 備註最長 2000 字：桌面限制高度並可捲動，避免單列撐開整頁，也不截掉內容。 */
+.target-table .target-notes {
+  max-width: 20rem;
+  max-height: 4.5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+.target-table :is(.target-notes, .target-notes-text) {
+  white-space: pre-line;
 }
 /* 窄版改為精簡列表：每列顯示名稱、ID、群組與連線，次要欄位收進詳細資料，主要觸控區至少 44px。 */
 @media (max-width: 640px) {
@@ -1262,7 +1282,8 @@ textarea {
   .batch-bar {
     margin-inline-start: 0;
   }
-  .list-status {
+  .list-status,
+  .target-activity-hint {
     padding: 0 var(--space-3) var(--space-2);
   }
   .target-table {
@@ -1781,6 +1802,33 @@ textarea {
   display: block;
   font-size: var(--fs-xs);
   font-weight: 400;
+}
+.operations-table caption {
+  padding: var(--space-3) var(--space-4);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  text-align: start;
+}
+.operations-table td {
+  font-variant-numeric: tabular-nums;
+}
+.operations-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17.5rem, 100%), 1fr));
+  gap: var(--space-4);
+}
+.operations-columns > div {
+  min-width: 0;
+}
+.operations-columns h3 {
+  margin: 0;
+  font-size: var(--fs-md);
+}
+.operations-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--soft-line);
 }
 .workspace-list {
   display: grid;

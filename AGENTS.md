@@ -81,7 +81,7 @@
 
 ### 常用指令
 
-所有指令從儲存庫根目錄發起。工具測試（含 `node --test`）在根目錄執行；前端使用 `(cd frontend && corepack pnpm …)`，讓 Corepack 讀取 `frontend/package.json` 指定的 pnpm 版本。另需 .NET SDK（依 `global.json`）、Node.js 24／Corepack 與 Docker Compose。以下僅列常用入口，完整檢查集合以 `.github/workflows/ci.yml` 為準。
+所有指令從儲存庫根目錄發起。工具測試（含 `node --test`）在根目錄執行；前端使用 `(cd frontend && corepack pnpm …)`，讓 Corepack 讀取 `frontend/package.json` 指定的 pnpm 版本。另需 .NET SDK（依 `global.json`）、Node.js 24／Corepack、curl 7.83 以上與 Docker Compose。以下僅列常用入口，完整檢查集合以 `.github/workflows/ci.yml` 為準。
 
 ```sh
 # 還原依賴：不可刪除鎖檔或取消 locked／frozen 模式解決還原失敗

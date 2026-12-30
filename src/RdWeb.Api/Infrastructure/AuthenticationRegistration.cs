@@ -1,3 +1,4 @@
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.RateLimiting;
 using RdWeb.Api.Configuration;
@@ -24,6 +25,7 @@ public static class AuthenticationRegistration
         services.AddScoped<MfaService>();
         services.AddScoped<AdminService>();
         services.AddScoped<AuditQueryService>();
+        services.AddScoped<OperationsSummaryService>();
         services.AddScoped<SessionService>();
         services.AddScoped<RdWeb.Api.RustDesk.ConnectionAdminService>();
         services.AddSingleton<RdWeb.Api.RustDesk.IHostResolver, RdWeb.Api.RustDesk.NativeHostResolver>();
@@ -39,6 +41,7 @@ public static class AuthenticationRegistration
         services.AddScoped<RdWeb.Api.RustDesk.ServerService>();
         services.AddScoped<EncryptedSecretStore>();
         services.AddScoped<RdWeb.Api.Targets.TargetPolicy>();
+        services.AddScoped<RdWeb.Api.Targets.TargetActivityQuery>();
         services.AddScoped<RdWeb.Api.Targets.TargetService>();
         services.AddScoped<RdWeb.Api.Targets.WorkspaceService>();
         services.AddScoped<RdWeb.Api.Targets.TargetSecretsService>();
@@ -63,7 +66,15 @@ public static class AuthenticationRegistration
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = 429;
-            options.AddConcurrencyLimiter("auth-work", limiter => { limiter.PermitLimit = 4; limiter.QueueLimit = 0; });
+            // 所有 API 群組都回相同錯誤碼；空內容會使前端誤判為服務無法使用。
+            options.OnRejected = async (context, cancellationToken) =>
+            {
+                context.HttpContext.Response.Headers.CacheControl = "no-store";
+                await context.HttpContext.Response.WriteAsJsonAsync(new { code = "rate_limited" }, cancellationToken);
+            };
+            // 登入等高成本操作未登入也能呼叫，故獨立計算且不排隊；其他 API 多為短請求，以有限排隊吸收尖峰。
+            options.AddConcurrencyLimiter("credential-work", limiter => { limiter.PermitLimit = 4; limiter.QueueLimit = 0; });
+            options.AddConcurrencyLimiter("api-work", limiter => { limiter.PermitLimit = 4; limiter.QueueLimit = 16; limiter.QueueProcessingOrder = QueueProcessingOrder.OldestFirst; });
         });
     }
 }

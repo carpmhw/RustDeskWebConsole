@@ -76,15 +76,17 @@ JS
     unset RDWEB_TEST_CONNECTION_HOUR_SECONDS
   fi
 
-  local -a official=(docker compose -f frontend/e2e/docker/docker-compose.rustdesk-test.yml)
-  local -a console=(docker compose -f deploy/dev/docker-compose.spikes.yml -f frontend/e2e/docker/docker-compose.browser-login-test.yml)
+  # 清理與訊號處理會用到的狀態不可宣告為 local：errexit 離開函數後才執行 EXIT trap，屆時 local 已消失。
+  # 兩個入口都在獨立 subshell 執行本函數，不會外洩到呼叫端。
+  official=(docker compose -f frontend/e2e/docker/docker-compose.rustdesk-test.yml)
+  console=(docker compose -f deploy/dev/docker-compose.spikes.yml -f frontend/e2e/docker/docker-compose.browser-login-test.yml)
   if [[ "$reconnect" == 1 ]]; then console+=(-f frontend/e2e/docker/docker-compose.reconnect-test.yml); fi
   # 新suite的兩個project各自固定，不能用一個全域project混淆官方stack與console。
   if [[ "$config" == playwright.reconnect-ingress.config.ts ]]; then
     official+=(--project-name rdweb-rustdesk-test)
     console+=(--project-name rdweb-m0)
   fi
-  local owned=0 console_owned=0 suite_pid=''
+  owned=0 console_owned=0 suite_pid=''
   # Trap只清此函數取得owner的stack，保留volumes與reuse的外部資源。
   cleanup_b3() {
     local status=0

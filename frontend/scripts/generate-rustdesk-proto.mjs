@@ -12,17 +12,32 @@ const hashes = {
   'message.proto': '963cb7b27752edf7c200f563607fdbef76e1792951cbb4bb21d72508435f08eb',
   'rendezvous.proto': '98c7c047761bbd7151b72d249f9e58479cc345827335589a1f5285c27ab1a469',
 }
+const RETRIES = 3
+const RETRY_DELAY_MS = 5000
+// 任何下載失敗都有限次重試，與後端 Upstream.targets 一致；內容是否正確仍只由呼叫端的雜湊決定。
+async function download(url) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url)
+      if (!response.ok) throw new Error(`HTTP ${response.status}`)
+      return Buffer.from(await response.arrayBuffer())
+    } catch (error) {
+      if (attempt === RETRIES)
+        throw new Error(`Pinned schema download failed: ${error.message}`, { cause: error })
+      console.warn(`Pinned schema download failed: ${error.message}; retrying`)
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS))
+    }
+  }
+}
 mkdirSync(cache, { recursive: true })
 mkdirSync(output, { recursive: true })
 // 完整上游schema每次核hash，已有cache時不需要網路或.NET SDK。
 for (const [name, hash] of Object.entries(hashes)) {
   const path = join(cache, name)
   if (!existsSync(path)) {
-    const response = await fetch(
+    const data = await download(
       `https://raw.githubusercontent.com/rustdesk/hbb_common/${commit}/protos/${name}`,
     )
-    if (!response.ok) throw new Error('Pinned schema download failed')
-    const data = Buffer.from(await response.arrayBuffer())
     if (data.length > 65536 || createHash('sha256').update(data).digest('hex') !== hash)
       throw new Error('Pinned schema hash mismatch')
     writeFileSync(path, data)
