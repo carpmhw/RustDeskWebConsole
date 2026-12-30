@@ -89,6 +89,39 @@ public sealed class LoginAssistTests
         }
     }
 
+    // 同一 IP 的四人可各用滿每人五次；超過每人上限不消耗 IP 次數，IP 滿二十次後其他人才被拒。
+    [Fact]
+    public async Task UsersBehindOneAddressShareLargerQuota()
+    {
+        await using var factory = new TestApplicationFactory();
+        var server = await TargetIntegrationTests.SeedServerAsync(factory);
+        using var owner = await TargetIntegrationTests.LoginAsync(factory, "owner", "admin");
+        using var created = await owner.PostAsJsonAsync("/api/v1/targets", new { name = "assist", server_id = server, rustdesk_id = "123456789", password = "public-login-fixture" });
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        await using var scope = factory.Services.CreateAsyncScope();
+        // 每次都使用該使用者自己的新活躍連線，排除單次領取限制。
+        async Task<HttpResponseMessage> AssistAsync(HttpClient client)
+        {
+            using var issued = await client.PostAsJsonAsync($"/api/v1/targets/{id}/connect-ticket", new { });
+            var ticket = (await issued.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("ticket").GetString()!;
+            var grant = await scope.ServiceProvider.GetRequiredService<ConnectionTicketService>().ConsumeAsync(id, ticket, default);
+            using var active = factory.Services.GetRequiredService<ActiveConnectionRegistry>().Register(grant, new("123456789", Convert.ToBase64String(new byte[32])));
+            return await client.PostAsJsonAsync($"/api/v1/targets/{id}/login-assist", new { connection_id = active.Id, salt = "s", challenge = "c" });
+        }
+        for (var user = 0; user < 4; user++)
+        {
+            using var client = await TargetIntegrationTests.LoginAsync(factory, "user-" + user, "admin");
+            for (var attempt = 0; attempt < 5; attempt++) { using var allowed = await AssistAsync(client); Assert.Equal(HttpStatusCode.OK, allowed.StatusCode); }
+            // 前三人各多試一次；若這些請求也計入 IP，第四人就無法用滿五次。
+            if (user < 3) { using var exceeded = await AssistAsync(client); Assert.Equal(HttpStatusCode.TooManyRequests, exceeded.StatusCode); }
+        }
+        using var limited = await AssistAsync(owner);
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        var body = await limited.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("rate_limited", body.GetProperty("code").GetString());
+        Assert.False(body.TryGetProperty("proof", out _));
+    }
+
     // 有真正session/target binding者只得到最終proof，第二次請求必須拒絕。
     [Fact]
     public async Task LiveConnectionGetsOneProofAndNoPlaintext()
