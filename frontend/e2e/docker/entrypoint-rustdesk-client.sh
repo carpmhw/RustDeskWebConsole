@@ -55,7 +55,9 @@ if [ "${CLIENT_ROLE:-target}" = target ]; then
   # xev只觀測其公開fixture視窗，事件不輸出至容器日誌或驗收report。
   LANG=C.UTF-8 xev -geometry 240x220+1000+410 -event mouse -event keyboard \
     > /test-state/public-input-events 2>/dev/null &
-  dbus-run-session -- rustdesk --server > /dev/null 2>&1 &
+  # 宿主若裝有 RustDesk，其服務會定時以 kill -9 清除命令列符合「rustdesk --server」的所有程序，容器內的也算。
+  # 因此只改顯示名稱避開比對；執行檔不變，健康檢查的 pgrep -x 仍以實際程序名稱判定。
+  dbus-run-session -- bash -c 'exec -a rdweb-test-target "$0" --server' rustdesk > /dev/null 2>&1 &
   SERVER_PID=$!
   LAST_ID=''
   STABLE=0
