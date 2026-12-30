@@ -8,6 +8,7 @@
     "../real/reconnect-longrun*.ts",
     "../real/reconnect-ingress*.ts",
     "../real/console-reconnect*.ts",
+    "../real/console-performance.spec.ts",
     "../real/clipboard-oracle.ts",
     "../real/console-reliability.spec.ts",
     "../real/input-diagnostics.ts",
@@ -18,6 +19,7 @@
     "../real/windows-runtime.ts",
     "../proxy/**/*.ts",
     "vitest.reconnect-proxy.config.ts",
+    "playwright.performance.config.ts",
     "playwright.reconnect*.config.ts",
     "playwright.reliability.config.ts"
   ]
