@@ -2,6 +2,9 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
 
+// 畫面大小與受控端容器使用同一設定；時鐘位置固定，不隨解析度移動。
+const [width, height] = (process.env.RDWEB_TARGET_SCREEN ?? '1280x720').split('x').map(Number)
+
 // 只在RAM取樣隔離的公開clock區域，錯誤不得帶出原始XWD或像素。
 function sampleClock() {
   try {
@@ -18,13 +21,13 @@ function sampleClock() {
         '-root',
         '-silent',
       ],
-      { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16000000, timeout: 10000 },
+      { stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 40000000, timeout: 10000 },
     )
     const fields = Array.from({ length: 25 }, (_, index) => bytes.readUInt32BE(index * 4))
     if (
       fields[1] !== 7 ||
-      fields[4] !== 1280 ||
-      fields[5] !== 720 ||
+      fields[4] !== width ||
+      fields[5] !== height ||
       fields[11] !== 32 ||
       fields[7] !== 0
     )

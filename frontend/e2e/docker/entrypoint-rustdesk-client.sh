@@ -32,9 +32,14 @@ if [ "${CLIENT_ROLE:-target}" = target ]; then
   initialize_target_password "$XDG_CONFIG_HOME/rustdesk/RustDesk.toml" /test-state/password
 fi
 
+# 效能量測可明確選擇較大畫面；其他值一律拒絕，預設維持所有驗收使用的 1280x720。
+case "${TARGET_SCREEN:=1280x720}" in
+  1280x720|1920x1080|3840x2160) ;;
+  *) exit 2 ;;
+esac
 # 僅清理此容器固定測試顯示的殘留檔，確保 docker restart 可重新建立 Xvfb。
 rm -f /tmp/.X99-lock /tmp/.X11-unix/X99
-Xvfb "$DISPLAY" -screen 0 1280x720x24 -nolisten tcp > /dev/null 2>&1 &
+Xvfb "$DISPLAY" -screen 0 "${TARGET_SCREEN}x24" -nolisten tcp > /dev/null 2>&1 &
 XVFB_PID=$!
 # 結束或中斷時回收虛擬顯示，不留下宿主機背景行程。
 cleanup() { kill "$XVFB_PID" 2>/dev/null || true; }

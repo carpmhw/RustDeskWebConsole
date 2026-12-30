@@ -50,6 +50,8 @@ services:
     environment:
       # 只有權限拒絕案例明確設1；預設維持官方允許鍵鼠控制。
       TARGET_DISABLE_KEYBOARD: ${RDWEB_TARGET_DISABLE_KEYBOARD:-}
+      # 只有效能量測改變畫面大小；其他 suite 的幾何判定以預設 1280x720 為準。
+      TARGET_SCREEN: ${RDWEB_TARGET_SCREEN:-1280x720}
     volumes:
       - public-key:/public-key:ro
       - target-state:/test-state

@@ -103,13 +103,55 @@ export async function openOfficialConsole(page: Page, fixture: OfficialFixture):
   await consolePage.bringToFront()
   return consolePage
 }
+export interface FrameMarks {
+  started: number
+  drawn: number
+  count: number
+}
+// 只記錄取得目標的請求、首次影格繪製時間與繪製張數；不保存URL、標頭或像素。
+export async function installFrameMarks(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    const marks = { started: 0, drawn: 0, count: 0 }
+    Object.assign(window, { publicFrameMarks: marks })
+    const request = window.fetch.bind(window)
+    // 每次嘗試都先取得目標；新嘗試清掉上一次的繪製時間。
+    window.fetch = (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : String(input), location.href)
+        .pathname
+      if (/\/api\/v1\/targets\/[a-f0-9-]{36}$/.test(path))
+        Object.assign(marks, { started: performance.now(), drawn: 0, count: 0 })
+      return request(input, init)
+    }
+    const draw = CanvasRenderingContext2D.prototype.drawImage
+    // 只觀察正式renderer交來的VideoFrame，仍呼叫原生繪製。
+    CanvasRenderingContext2D.prototype.drawImage = function (
+      this: CanvasRenderingContext2D,
+      ...args: unknown[]
+    ) {
+      Reflect.apply(draw, this, args)
+      if (!(args[0] instanceof VideoFrame)) return
+      marks.count++
+      if (!marks.drawn) marks.drawn = performance.now()
+    } as typeof draw
+  })
+}
+// 讀取目前嘗試的標記副本。
+export function readFrameMarks(page: Page): Promise<FrameMarks> {
+  return page.evaluate(() => ({
+    ...(window as unknown as { publicFrameMarks: FrameMarks }).publicFrameMarks,
+  }))
+}
 // 只回公開測試clock的布林／checksum變化，不回pixels或hash值至report。
-export async function waitForClock(page: Page): Promise<void> {
+// 時鐘位置固定，畫面大小只在效能量測時改變。
+export async function waitForClock(
+  page: Page,
+  screen = { width: 1280, height: 720 },
+): Promise<void> {
   try {
     await page.waitForFunction(
-      () => {
+      ({ width, height }) => {
         const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="console-canvas"]')
-        if (!canvas || canvas.width !== 1280 || canvas.height !== 720) return false
+        if (!canvas || canvas.width !== width || canvas.height !== height) return false
         const context = canvas.getContext('2d')
         if (!context) return false
         const pixels = context.getImageData(200, 250, 700, 120).data
@@ -127,7 +169,7 @@ export async function waitForClock(page: Page): Promise<void> {
         }
         return blue >= 1000 && colors.size >= 2
       },
-      undefined,
+      screen,
       { timeout: 45000 },
     )
   } catch {
