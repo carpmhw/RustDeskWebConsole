@@ -8,7 +8,7 @@ public static class AuditEndpoints
     // 稽核只讀端點與其他管理群組共用 Origin／Bearer 驗證與限流。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/audit").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("auth-work").RequireAuthorization();
+        var group = app.MapGroup("/api/v1/audit").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("api-work").RequireAuthorization();
         group.MapGet("/", ListAsync); group.MapGet("/export", ExportAsync);
     }
     // 分頁查詢稽核紀錄。

@@ -6,7 +6,7 @@ namespace RdWeb.Api.Endpoints;
 
 public static class MfaEndpoints
 {
-    // 掛入同一 auth group，繼承 Origin／validation／mutation gate。
+    // 掛入提交帳密或驗證碼的 auth group，繼承 Origin／validation／mutation gate 與登入容量。
     public static void Map(RouteGroupBuilder group)
     {
         group.MapPost("/mfa/verify", VerifyAsync);

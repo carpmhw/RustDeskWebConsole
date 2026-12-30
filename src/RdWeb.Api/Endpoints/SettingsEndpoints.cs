@@ -9,7 +9,7 @@ public static class SettingsEndpoints
     // 安全政策修改與使用者管理採相同防護。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/settings").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("auth-work").RequireAuthorization();
+        var group = app.MapGroup("/api/v1/settings").AddEndpointFilter<AuthApiFilter>().RequireRateLimiting("api-work").RequireAuthorization();
         group.MapGet("/security", GetAsync); group.MapPut("/security", PutAsync);
         group.MapGet("/audit", GetAuditAsync); group.MapPut("/audit", PutAuditAsync);
         group.MapGet("/connections", GetConnectionsAsync); group.MapPut("/connections", PutConnectionsAsync);

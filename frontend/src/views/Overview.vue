@@ -101,7 +101,7 @@ async function loadServers(signal: AbortSignal, current: number): Promise<void> 
   }
 }
 // 進入、重新整理、重新可見與帳號切換時重讀；各區獨立失敗，舊請求一律作廢。
-// 依序讀取：後端工作類 API 有並發上限且不排隊，同時送出會讓使用者接著開的頁面收到 429。
+// 依序讀取：後端一般 API 的並發與排隊上限由全服務共用，避免單一頁面同時占用多個名額。
 function reload(): void {
   controller.abort()
   controller = new AbortController()

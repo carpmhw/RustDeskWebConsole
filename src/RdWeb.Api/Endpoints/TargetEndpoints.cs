@@ -9,7 +9,7 @@ public static class TargetEndpoints
     // 目標共用JWT／Origin／JSON／gate／body規則。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/targets").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("auth-work");
+        var group = app.MapGroup("/api/v1/targets").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("api-work");
         group.MapGet("/", ListAsync); group.MapGet("/groups", GroupsAsync); group.MapGet("/{id:guid}", GetAsync); group.MapPost("/", CreateAsync); group.MapPut("/{id:guid}", UpdateAsync); group.MapDelete("/{id:guid}", DeleteAsync);
         group.MapGet("/{id:guid}/permissions", GetPermissionsAsync); group.MapPut("/{id:guid}/permissions", SetPermissionsAsync);
         group.MapPost("/{id:guid}/password/reveal", RevealAsync);

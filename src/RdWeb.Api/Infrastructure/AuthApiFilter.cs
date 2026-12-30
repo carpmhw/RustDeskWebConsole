@@ -15,7 +15,7 @@ public sealed class AuthMutationGate : IDisposable
 }
 public sealed class AuthApiFilter(AppOptions options, AuthMutationGate gate) : IEndpointFilter
 {
-    // 統一防跨來源／輸入／安全錯誤，並在四 request 上限內序列化 SQLite 認證寫入。
+    // 統一防跨來源／輸入／安全錯誤，並在並行容量內序列化 SQLite 認證寫入。
     // 帳密登入的限流與 Turnstile 在輸入檢查後、取鎖前執行，外呼等待不占用寫入鎖；只有取得鎖才釋放。
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {

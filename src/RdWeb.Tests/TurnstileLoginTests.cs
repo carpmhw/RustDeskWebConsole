@@ -381,12 +381,57 @@ public sealed class TurnstileLoginTests
             Assert.Equal(HttpStatusCode.Unauthorized, mfa.StatusCode);
         var others = new[] { LoginAsync(client, username: "user-b"), LoginAsync(client, username: "user-c"), LoginAsync(client, username: "user-d") };
         await handler.WaitForCountAsync(4);
-        using (var saturated = await client.GetAsync("/api/v1/auth/login-config"))
+        // 第 5 次登入仍在每分鐘次數內，只可能因登入容量用盡而被拒，且不得外呼。
+        using (var saturated = await LoginAsync(client, username: "user-e").WaitAsync(TimeSpan.FromSeconds(10)))
+        {
             Assert.Equal(HttpStatusCode.TooManyRequests, saturated.StatusCode);
+            Assert.Equal("rate_limited", await CodeAsync(saturated));
+        }
+        Assert.Equal(4, handler.Count);
+        using (var config = await client.GetAsync("/api/v1/auth/login-config").WaitAsync(TimeSpan.FromSeconds(10)))
+            Assert.Equal(HttpStatusCode.OK, config.StatusCode);
         gate.SetResult();
         foreach (var pending in others.Prepend(first)) { using var done = await pending; Assert.Equal(HttpStatusCode.BadRequest, done.StatusCode); }
-        using var recovered = await client.GetAsync("/api/v1/auth/login-config");
-        Assert.Equal(HttpStatusCode.OK, recovered.StatusCode);
+        using var recovered = await client.PostAsJsonAsync("/api/v1/auth/mfa/verify", new { mfa_token = new string('A', 43), code = "123456" });
+        Assert.Equal(HttpStatusCode.Unauthorized, recovered.StatusCode);
+    }
+
+    // 驗證登入容量用盡時，已登入者的目標清單、個人資料與換發登入仍可完成。
+    [Fact]
+    public async Task SaturatedLoginsDoNotBlockSignedInUsers()
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = false;
+        var handler = new SiteverifyHandler
+        {
+            Respond = async (_, cancellationToken) => { if (blocked) await gate.Task.WaitAsync(cancellationToken); return SiteverifyHandler.Json(200, SiteverifyHandler.Success(Hostname, "login")); }
+        };
+        await using var factory = Create(handler);
+        using var client = Client(factory);
+        await AuthIntegrationTests.SeedAsync(factory);
+        using var login = await LoginAsync(client);
+        Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        var grant = await login.Content.ReadFromJsonAsync<JsonElement>();
+        blocked = true;
+        var pending = Enumerable.Range(0, 4).Select(index => LoginAsync(client, username: "user-" + index)).ToArray();
+        await handler.WaitForCountAsync(5);
+        // 驗證碼與登入同組且使用另一組次數限制，此處的 429 證明登入容量確實已滿。
+        using (var saturated = await client.PostAsJsonAsync("/api/v1/auth/mfa/verify", new { mfa_token = new string('A', 43), code = "123456" }).WaitAsync(TimeSpan.FromSeconds(10)))
+            Assert.Equal(HttpStatusCode.TooManyRequests, saturated.StatusCode);
+        foreach (var path in new[] { "/api/v1/targets", "/api/v1/auth/me" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Authorization = new("Bearer", grant.GetProperty("access_token").GetString());
+            using var response = await client.SendAsync(request).WaitAsync(TimeSpan.FromSeconds(10));
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        }
+        using var refresh = new HttpRequestMessage(HttpMethod.Post, "/api/v1/auth/refresh") { Content = JsonContent.Create(new { }) };
+        refresh.Headers.Add("Cookie", login.Headers.GetValues("Set-Cookie").Single().Split(';')[0]);
+        refresh.Headers.Add("X-Rdweb-CSRF", grant.GetProperty("csrf_token").GetString());
+        using var refreshed = await client.SendAsync(refresh).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(HttpStatusCode.OK, refreshed.StatusCode);
+        gate.SetResult();
+        foreach (var request in pending) { using var done = await request; Assert.Equal(HttpStatusCode.Unauthorized, done.StatusCode); }
     }
 
     // 驗證用戶端取消時外呼隨即取消，不建立工作階段且釋放並行名額。

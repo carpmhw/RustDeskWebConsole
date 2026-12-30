@@ -11,10 +11,10 @@ public static class ConnectionEndpoints
     // Ticket建立繼承既有Bearer／Origin／JSON／rate-limit規則。
     public static void Map(WebApplication app)
     {
-        var group = app.MapGroup("/api/v1/targets").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("auth-work");
+        var group = app.MapGroup("/api/v1/targets").AddEndpointFilter<AuthApiFilter>().RequireAuthorization().RequireRateLimiting("api-work");
         group.MapPost("/{id:guid}/connect-ticket", IssueTicketAsync);
         group.MapPost("/{id:guid}/login-assist", AssistAsync);
-        // WS票證授權與JWT group分離，避免把長連線綁在auth-work名額。
+        // WS票證授權與JWT group分離，避免把長連線綁在api-work名額。
         app.MapGet("/api/v1/targets/{id:guid}/connect", ConnectAsync);
     }
     // 只回當次最終proof，密碼與中間hash不得進DTO或audit。
