@@ -158,7 +158,7 @@ it('does not prepare a cancelled outer attempt', async () => {
   host.dispose()
 })
 // 用既有probe port準備一個有完整safe input snapshot的operation，沒有假auth/WS。
-async function interactionFixture() {
+async function interactionFixture(view: RenderPort = renderer) {
   vi.stubGlobal('location', { origin: 'http://localhost' })
   const port = new Port(),
     states: ConsoleState[] = []
@@ -170,7 +170,7 @@ async function interactionFixture() {
   const host = new ConsoleHost(
     { request: /* 模擬泛型只在受控DTO邊界轉型。 */ async <T>() => (await request()) as T },
     /* 僅收安全DTO。 */ (s) => states.push(s),
-    () => renderer,
+    () => view,
     () => port,
     probe,
     { inputAck, inputState, activity, issue },
@@ -688,4 +688,141 @@ it('separates missing statistics from a measured zero FPS', async () => {
   expect(states.at(-1)!.stats).toBeUndefined()
   expect(states.at(-1)!.meter).toBeUndefined()
   host.dispose()
+})
+
+// 獨立renderer讓釋放次數只屬於單一案例。
+function ownedRenderer() {
+  return { setFormat: vi.fn(), accept: vi.fn(), dispose: vi.fn() }
+}
+// 影格只記關閉次數，不代表原生解碼。
+function frameEvent(revision: number) {
+  const frame = { close: vi.fn() }
+  const event = {
+    type: 'frame',
+    revision,
+    generation: 1,
+    frame_id: 1,
+    frame,
+  } as unknown as WorkerEvent
+  return { frame, event }
+}
+
+// 舊revision的任何事件即使內容合法或損壞，都不改狀態、不通知頁面也不終止新的連線；影格與剪貼簿資料必須釋放。
+it('ignores every worker event from a stale revision and releases what it owns', async () => {
+  const view = ownedRenderer()
+  const f = await interactionFixture(view)
+  const stale = f.revision - 1
+  const before = f.states.length
+  const calls = [f.inputAck, f.inputState, f.activity, f.issue].map(
+    (hook) => hook.mock.calls.length,
+  )
+  const { frame, event } = frameEvent(stale)
+  const bytes = new Uint8Array([1, 2, 3])
+  const display = { display: 0, width: 640, height: 480 }
+  for (const data of [
+    event,
+    { type: 'capabilities', revision: stale, frame, capabilities: { profiles: {} } },
+    { type: 'clipboard-data', revision: stale, request_id: 1, bytes },
+    { type: 'phase', revision: stale, phase: 'awaiting_hash' },
+    { type: 'phase', revision: stale, phase: 'damaged' },
+    { type: 'format', revision: stale, generation: 9, display },
+    { type: 'failure', revision: stale, cause: 'fatal', code: 'access_revoked' },
+    { type: 'disposed', revision: stale },
+    { type: 'activity', revision: stale, open: false },
+    { type: 'operation-error', revision: stale, code: 'input_unsupported' },
+    { type: 'input-ack', revision: stale, input_generation: 2, batch_id: 1, sent: true },
+    { ...f.state, type: 'input-state', revision: stale, keyboard: false },
+  ])
+    f.emit(data as unknown as WorkerEvent)
+  expect(frame.close).toHaveBeenCalledTimes(2)
+  expect([...bytes]).toEqual([0, 0, 0])
+  expect(f.states).toHaveLength(before)
+  expect(
+    [f.inputAck, f.inputState, f.activity, f.issue].map((hook) => hook.mock.calls.length),
+  ).toEqual(calls)
+  expect(view.accept).not.toHaveBeenCalled()
+  expect(view.setFormat).not.toHaveBeenCalled()
+  expect(f.port.messages.some((message) => message.type === 'dispose')).toBe(false)
+  f.host.dispose()
+})
+
+// 內容不符的當前事件一律以固定協定錯誤結束，不把可疑值交給頁面，也不當作可重試的網路問題。
+it.each([
+  ['unknown phase', { type: 'phase', phase: 'finished' }],
+  ['failure cause', { type: 'failure', code: 'connection_failed', cause: 'retry' }],
+  ['activity flag', { type: 'activity', open: 1 }],
+  ['operation code', { type: 'operation-error', code: 'public-unknown' }],
+  ['ack batch', { type: 'input-ack', input_generation: 2, batch_id: 0, sent: true }],
+  ['ack generation', { type: 'input-ack', input_generation: -1, batch_id: 1, sent: true }],
+  ['ack flag', { type: 'input-ack', input_generation: 2, batch_id: 1, sent: 'yes' }],
+  ['input permission', { type: 'input-state', keyboard: 'true' }],
+  ['input platform', { type: 'input-state', platform: 'public-os' }],
+  ['input generation', { type: 'input-state', input_generation: 0.5 }],
+  ['input display', { type: 'input-state', display: { display: 0, width: 0, height: 240 } }],
+  ['clipboard tag', { type: 'clipboard-data', request_id: 0, bytes: new Uint8Array([7]) }],
+  ['unknown type', { type: 'public-unknown' }],
+])('fails closed on an invalid worker event: %s', async (_name, invalid) => {
+  const f = await interactionFixture(ownedRenderer())
+  const hooks = [f.inputAck, f.inputState, f.activity, f.issue]
+  const calls = hooks.map((hook) => hook.mock.calls.length)
+  const base = invalid.type === 'input-state' ? f.state : {}
+  f.emit({ ...base, ...invalid, revision: f.revision } as unknown as WorkerEvent)
+  await vi.waitFor(() => expect(f.states.at(-1)!.terminal).toBeDefined())
+  expect(f.states.at(-1)).toMatchObject({
+    phase: 'failed',
+    terminal: { cause: 'fatal', code: 'protocol_error' },
+  })
+  expect(hooks.map((hook) => hook.mock.calls.length)).toEqual(calls)
+  if ('bytes' in invalid) expect([...(invalid.bytes as Uint8Array)]).toEqual([0])
+  expect(f.port.messages.filter((message) => message.type === 'dispose')).toHaveLength(1)
+  f.host.dispose()
+})
+
+// 重複關閉、重複確認與關閉後的事件只收尾一次，不重送dispose或重複發布終態。
+it('settles repeated closes exactly once', async () => {
+  const view = ownedRenderer()
+  const f = await interactionFixture(view)
+  const receive = f.port.onmessage!
+  f.host.dispose()
+  f.host.dispose()
+  f.emit({ type: 'disposed', revision: f.revision })
+  receive({ data: { type: 'disposed', revision: f.revision } } as MessageEvent<WorkerEvent>)
+  f.host.dispose()
+  await vi.waitFor(() => expect(f.states.at(-1)!.phase).toBe('closed'))
+  expect(view.dispose).toHaveBeenCalledOnce()
+  expect(f.port.terminate).toHaveBeenCalledOnce()
+  expect(f.port.messages.filter((message) => message.type === 'dispose')).toHaveLength(1)
+  expect(f.states.filter((state) => state.terminal)).toHaveLength(1)
+  expect(f.states.at(-1)!.terminal).toEqual({ cause: 'stopped', code: 'connection_failed' })
+})
+
+// 每張影格恰有一個釋放者：交給renderer後host不再關閉；renderer拒收、關閉中或已關閉則由host關閉。
+it('releases each frame through exactly one owner', async () => {
+  const view = ownedRenderer()
+  const f = await interactionFixture(view)
+  const accepted = frameEvent(f.revision)
+  f.emit(accepted.event)
+  expect(view.accept).toHaveBeenCalledOnce()
+  expect(accepted.frame.close).not.toHaveBeenCalled()
+  // 首次能力確認後再到的探測影格沒有等待者，必須直接釋放。
+  const extra = frameEvent(f.revision)
+  f.emit({ ...extra.event, type: 'capabilities' } as unknown as WorkerEvent)
+  expect(extra.frame.close).toHaveBeenCalledOnce()
+  view.accept.mockImplementationOnce(() => {
+    throw new Error('public-rejected')
+  })
+  const receive = f.port.onmessage!
+  const rejected = frameEvent(f.revision)
+  f.emit(rejected.event)
+  expect(rejected.frame.close).toHaveBeenCalledOnce()
+  await vi.waitFor(() => expect(f.states.at(-1)!.terminal?.code).toBe('protocol_error'))
+  // 清理中的Worker與先前取得的處理函式都只能釋放，不再交給renderer。
+  const closing = frameEvent(f.revision)
+  f.emit(closing.event)
+  const late = frameEvent(f.revision)
+  receive({ data: late.event } as MessageEvent<WorkerEvent>)
+  expect(closing.frame.close).toHaveBeenCalledOnce()
+  expect(late.frame.close).toHaveBeenCalledOnce()
+  expect(view.accept).toHaveBeenCalledTimes(2)
+  f.host.dispose()
 })

@@ -35,10 +35,14 @@ async function compile(): Promise<string> {
       {
         name: 'public-longrun-calibration',
         enforce: 'pre',
-        // 僅Console.vue的四個注入入口可替換，其餘正式Host／Session模組不改寫。
+        // 僅Console.vue的四個注入入口與其子元件的翻譯可替換，其餘正式Host／Session模組不改寫。
         resolveId(source, importer) {
           const file = importer?.split('?', 1)[0]
-          if (source === 'vue-i18n' && file?.endsWith('/src/components/ConsoleWorkspace.vue'))
+          if (
+            source === 'vue-i18n' &&
+            (file?.endsWith('/src/components/ConsoleWorkspace.vue') ||
+              file?.endsWith('/src/components/ConsoleToolbar.vue'))
+          )
             return ports
           if (
             file?.endsWith('/src/views/Console.vue') &&

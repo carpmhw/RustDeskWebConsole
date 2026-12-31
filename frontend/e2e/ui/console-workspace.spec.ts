@@ -170,6 +170,61 @@ test('fullscreen and dialog preserve input scope', async ({ page }) => {
   ).toBe(true)
 })
 
+// 依序走過一般、專注與全螢幕：座標精確、Esc只在懸浮工具列回焦，且同一個Canvas與IME節點貫穿全程。
+test('mode cycle keeps one surface with Escape focus return', async ({ page }) => {
+  await page.goto(fixture)
+  const surfaces = ['console-canvas', 'console-ime', 'console-viewport']
+  const nodes = await Promise.all(
+    surfaces.map(async (id) => (await page.getByTestId(id).elementHandle())!),
+  )
+  // 以節點身分比對，重掛後外觀相同的新節點也算失敗。
+  const retained = () =>
+    Promise.all(
+      nodes.map((node, index) =>
+        node.evaluate(
+          (item, id) => item === document.querySelector(`[data-testid="${id}"]`),
+          surfaces[index],
+        ),
+      ),
+    )
+  const zoom = page.getByTestId('console-zoom')
+  const toggle = page.getByTestId('console-toolbar-toggle')
+  // 工具列固定顯示時Esc沒有可收合的對象，焦點留在原控制項。
+  await center(page)
+  await zoom.focus()
+  await page.keyboard.press('Escape')
+  await expect(zoom).toBeVisible()
+  await expect(zoom).toBeFocused()
+  await center(page)
+  for (const mode of ['focus', 'fullscreen'] as const) {
+    if (mode === 'focus') await page.getByTestId('console-focus-mode').click()
+    else {
+      await toggle.click()
+      await page.getByTestId('console-fullscreen').click()
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true)
+    }
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await center(page)
+    const keys = (await state(page)).keys
+    await toggle.click()
+    await zoom.focus()
+    await page.keyboard.press('Escape')
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(toggle).toBeFocused()
+    await expect(page.getByTestId('console-ime')).not.toBeFocused()
+    expect((await state(page)).keys).toBe(keys)
+    await center(page)
+    expect(await retained()).toEqual([true, true, true])
+  }
+  await page.evaluate(() => document.exitFullscreen())
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true)
+  await page.getByTestId('console-focus-mode').click()
+  await expect(zoom).toBeVisible()
+  await center(page)
+  expect(await retained()).toEqual([true, true, true])
+  expect((await state(page)).issues).toBe(0)
+})
+
 // 全螢幕必須包住工具列與中斷入口；只讓畫面全螢幕會使這些控制項無法操作。
 test('fullscreen keeps console tools reachable', async ({ page }) => {
   await page.goto(fixture)
@@ -360,10 +415,10 @@ test('floating toolbar is operable by keyboard with focus return', async ({ page
   await expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await expect(toggle).toBeFocused()
   await expect(page.getByTestId('console-zoom')).toBeHidden()
-  // 再次展開後可用鍵盤中斷連線。
+  // 再次展開後可用鍵盤從第一個工具開始操作，並可中斷連線。
   await page.keyboard.press('Enter')
   await page.keyboard.press('Tab')
-  await expect(page.getByTestId('console-zoom')).toBeFocused()
+  await expect(page.getByTestId('console-clipboard-send')).toBeFocused()
   await page.getByTestId('console-end').focus()
   await page.keyboard.press('Enter')
   expect((await state(page)).ended).toBe(true)
@@ -758,3 +813,48 @@ for (const locale of ['zh-TW', 'en'] as const) {
     await expect(panel).toHaveCount(0)
   })
 }
+
+// 正式工具列依公開狀態停用操作；每種狀態列出可用的操作，其餘必須停用或不顯示。
+for (const [name, enabled, hasCad] of [
+  ['windows', ['send', 'copy', 'quality', 'cad'], true],
+  ['windows-busy', ['send', 'copy', 'quality'], true],
+  ['linux', ['send', 'copy', 'quality'], false],
+  ['view-only', ['send', 'quality'], false],
+  ['offline', [], false],
+] as const) {
+  // 權限與連線狀態只決定可否操作，不影響顯示比例與全螢幕等本機功能。
+  test(`toolbar availability follows the session state: ${name}`, async ({ page }) => {
+    await page.goto(fixture + '&toolbar=' + name)
+    const controls = {
+      send: page.getByTestId('console-clipboard-send'),
+      copy: page.getByTestId('console-clipboard-copy'),
+      quality: page.getByTestId('console-quality'),
+      cad: page.getByTestId('console-cad'),
+    }
+    await expect(controls.cad).toHaveCount(hasCad ? 1 : 0)
+    for (const [id, control] of Object.entries(controls)) {
+      if (id === 'cad' && !hasCad) continue
+      if ((enabled as readonly string[]).includes(id)) await expect(control).toBeEnabled()
+      else await expect(control).toBeDisabled()
+    }
+    for (const id of ['console-zoom', 'console-fullscreen', 'console-info-toggle'])
+      await expect(page.getByTestId(id)).toBeEnabled()
+    await expect(page.locator('.console-toolbar')).not.toContainText('consoleUI.')
+  })
+}
+
+// 每個操作只通知一次且帶原值；工具列本身不改連線狀態，也不把按鍵送往遠端。
+test('toolbar forwards each operation once', async ({ page }) => {
+  await page.goto(fixture + '&toolbar=windows')
+  // 讀取公開 fixture 記錄的操作順序，確認沒有遺漏或重複通知。
+  const events = async () =>
+    JSON.parse((await page.getByTestId('public-toolbar-events').textContent())!)
+  await page.getByTestId('console-clipboard-send').click()
+  await page.getByTestId('console-clipboard-copy').click()
+  await page.getByTestId('console-quality').selectOption('high')
+  await page.getByTestId('console-cad').click()
+  await page.getByTestId('console-auto-reconnect').uncheck()
+  expect(await events()).toEqual(['send', 'copy', 'quality:high', 'cad', 'reconnect:false'])
+  await expect(page.getByTestId('console-quality')).toHaveValue('high')
+  expect((await state(page)).keys).toBe(0)
+})

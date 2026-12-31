@@ -19,6 +19,7 @@ import { controlState } from '../rdweb/control-state'
 import type { QualitySnapshot } from '../rdweb/session-quality'
 import type { MeterSample } from '../rdweb/media-meter'
 import { diagnose, type ConnectionDiagnosis } from '../rdweb/connection-diagnostics'
+import ConsoleToolbar from '../components/ConsoleToolbar.vue'
 import ConsoleWorkspace from '../components/ConsoleWorkspace.vue'
 import SessionQuality from '../components/SessionQuality.vue'
 import ConnectionDiagnostics from '../components/ConnectionDiagnostics.vue'
@@ -429,8 +430,8 @@ function clipboardClosed(): void {
     closeClipboard()
 }
 // 開關僅在此view RAM，不在storage復活failed session。
-function changeReconnect(event: Event): void {
-  session.setEnabled((event.target as HTMLInputElement).checked)
+function changeReconnect(enabled: boolean): void {
+  session.setEnabled(enabled)
 }
 // hidden立即清焦點與文字，visible不重取focus或重開cycle。
 function visibilityChanged(): void {
@@ -666,100 +667,23 @@ onBeforeUnmount(() => {
       </p>
     </template>
     <template #toolbar>
-      <section class="console-toolbar" :aria-label="t('consoleUI.controls')">
-        <div class="console-toolgroup" role="group" :aria-label="t('consoleUI.textControls')">
-          <button
-            type="button"
-            data-testid="console-clipboard-send"
-            :disabled="!clipboardAvailable"
-            @click="sendLocalClipboard"
-          >
-            {{ t('consoleUI.clipboardSend') }}
-          </button>
-          <button
-            type="button"
-            data-testid="console-clipboard-copy"
-            aria-describedby="console-clipboard-help"
-            :title="t('consoleUI.clipboardHelp')"
-            :disabled="!clipboardAvailable || !inputState?.keyboard"
-            @click="copyRemoteClipboard"
-          >
-            {{ t('consoleUI.clipboardCopy') }}
-          </button>
-          <p id="console-clipboard-help" class="sr-only" data-testid="console-clipboard-help">
-            {{ t('consoleUI.clipboardHelp') }}
-          </p>
-        </div>
-        <div class="console-toolgroup" role="group" :aria-label="t('consoleUI.displayControls')">
-          <label
-            >{{ t('consoleUI.zoom')
-            }}<select v-model="zoom" data-testid="console-zoom">
-              <option value="fit">{{ t('consoleUI.fit') }}</option>
-              <option value="original">{{ t('consoleUI.original') }}</option>
-              <option value="0.5">50%</option>
-              <option value="1">100%</option>
-              <option value="1.5">150%</option>
-              <option value="2">200%</option>
-            </select></label
-          >
-          <label
-            >{{ t('consoleUI.quality')
-            }}<select
-              v-model="quality"
-              data-testid="console-quality"
-              :disabled="!summary"
-              @change="changeQuality"
-            >
-              <option value="low">{{ t('consoleUI.low') }}</option>
-              <option value="balanced">{{ t('consoleUI.balanced') }}</option>
-              <option value="high">{{ t('consoleUI.high') }}</option>
-            </select></label
-          >
-          <button type="button" data-testid="console-fullscreen" @click="enterFullscreen">
-            {{ t('consoleUI.fullscreen') }}
-          </button>
-          <button
-            type="button"
-            data-testid="console-info-toggle"
-            aria-controls="console-info-panel"
-            :aria-expanded="infoOpen"
-            @click="infoOpen = !infoOpen"
-          >
-            {{ t('consoleUI.info.title') }}
-          </button>
-        </div>
-        <div
-          v-if="inputState?.platform === 'windows'"
-          class="console-toolgroup"
-          role="group"
-          :aria-label="t('consoleUI.keyboardControls')"
-        >
-          <button
-            type="button"
-            data-testid="console-cad"
-            :disabled="
-              !socketOpen ||
-              !inputState.ready ||
-              !inputState.keyboard ||
-              !inputState.sas ||
-              inputBusy
-            "
-            @click="sendCad"
-          >
-            {{ t('consoleUI.cad') }}
-          </button>
-        </div>
-        <div class="console-toolgroup" role="group" :aria-label="t('consoleUI.connectionControls')">
-          <label class="check-label"
-            ><input
-              type="checkbox"
-              data-testid="console-auto-reconnect"
-              :checked="retryState.enabled"
-              @change="changeReconnect"
-            />{{ t('consoleUI.autoReconnect') }}</label
-          >
-        </div>
-      </section>
+      <ConsoleToolbar
+        v-model:zoom="zoom"
+        v-model:quality="quality"
+        v-model:info-open="infoOpen"
+        :input="inputState"
+        :clipboard-available="clipboardAvailable"
+        :socket-open="socketOpen"
+        :input-busy="inputBusy"
+        :has-video="!!summary"
+        :auto-reconnect="retryState.enabled"
+        @clipboard-send="sendLocalClipboard"
+        @clipboard-copy="copyRemoteClipboard"
+        @quality-change="changeQuality"
+        @fullscreen="enterFullscreen"
+        @cad="sendCad"
+        @update:auto-reconnect="changeReconnect"
+      />
     </template>
     <template #essential>
       <button type="button" class="danger" data-testid="console-end" @click="cancel">
