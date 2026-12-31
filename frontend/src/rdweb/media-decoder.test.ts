@@ -3,6 +3,7 @@ import samples from './__fixtures__/codec-samples.json'
 import { MediaDecoder, type MediaHooks } from './media-decoder'
 import type { DecoderCallbacks, DecoderPort } from './decoder'
 import { MediaMeter } from './media-meter'
+import { ACK_LIMITS, AckPacer, type AckBehavior } from './ack-pacer'
 import type { FrameTag, VideoPacket } from './video-types'
 // 固定公開frame只用於狀態機，真native解碼另由browser矩陣驗證。
 function packet(): VideoPacket {
@@ -19,7 +20,7 @@ function packet(): VideoPacket {
   }
 }
 // 可控query／native callback與時間，沒有fakeHTTP／peer成功。
-function fixture() {
+function fixture(behavior: AckBehavior = 'unknown') {
   let now = 0
   let callbacks!: DecoderCallbacks
   const tags: FrameTag[] = []
@@ -50,6 +51,7 @@ function fixture() {
     },
     () => now,
     meter,
+    new AckPacer(() => now, behavior),
   )
   return {
     engine,
@@ -313,3 +315,155 @@ it('measures paired decode time, replaced frames and the queue peak', async () =
   expect(meter.take()).toEqual({ mbps: 0, decodeMs: null, dropped: 0, queuePeak: 0 })
   value.engine.dispose()
 })
+
+// 建立已呈現首張、且延遲穩定 100 ms 而放寬到 8 張的狀態；時間停在第 3 秒。
+async function openFixture(behavior: AckBehavior = 'merge') {
+  const value = fixture(behavior)
+  const native = {
+    codedWidth: 320,
+    codedHeight: 240,
+    displayWidth: 320,
+    displayHeight: 240,
+  }
+  // 收到一張純 delta，不觸發重新配置。
+  const delta = () => {
+    const next = packet()
+    next.frames = [next.frames[1]!]
+    value.engine.receive(next)
+  }
+  // 解碼輸出一張並立即由 Main 呈現。
+  const present = () => {
+    value.callbacks().output({ ...native, close: vi.fn() })
+    value.engine.presented({ ...value.tags.at(-1)!, drawn: true })
+  }
+  value.engine.updateDisplay({ display: 0, width: 320, height: 240 })
+  value.engine.receive(packet())
+  await Promise.resolve()
+  present()
+  for (const second of [1000, 2000, 3000]) {
+    value.advance(second)
+    value.engine.delay(100)
+  }
+  const ack = vi.mocked(value.hooks.ack)
+  ack.mockClear()
+  return {
+    ...value,
+    ack,
+    delta,
+    present,
+    output: () => value.callbacks().output({ ...native, close: vi.fn() }),
+  }
+}
+// 放寬後由固定節奏確認，收到畫面本身不再觸發，避免確認擠在一起被受控端合併。
+it('paces acknowledgements independently of arrivals once latency is known', async () => {
+  const value = await openFixture()
+  value.delta()
+  expect(value.ack).not.toHaveBeenCalled()
+  value.engine.pace()
+  value.engine.pace()
+  expect(value.ack).toHaveBeenCalledTimes(2)
+  value.engine.dispose()
+})
+// 沒有延遲回報時，節奏計時器不得改變逐張確認。
+it('does not acknowledge from the pacing timer without latency reports', async () => {
+  const value = fixture('merge')
+  value.engine.updateDisplay({ display: 0, width: 320, height: 240 })
+  value.engine.receive(packet())
+  await Promise.resolve()
+  expect(value.hooks.ack).toHaveBeenCalledTimes(1)
+  for (let index = 0; index < 5; index++) value.engine.pace()
+  expect(value.hooks.ack).toHaveBeenCalledTimes(1)
+  value.engine.dispose()
+})
+// 靜止畫面只補清欠下的一次確認，之後不持續送出；畫面再動時恢復。
+it('stays quiet on a static screen and resumes on the next frame', async () => {
+  const value = await openFixture()
+  value.delta()
+  value.present()
+  for (let now = 3200; now <= 3900; now += ACK_LIMITS.intervalMs) {
+    value.advance(now)
+    value.engine.pace()
+  }
+  expect(value.ack).toHaveBeenCalledTimes(1)
+  value.delta()
+  value.engine.pace()
+  expect(value.ack).toHaveBeenCalledTimes(2)
+  value.engine.dispose()
+})
+// Main 未呈現超過期限（例如分頁在背景）即停止；返回後只補一次，不補送累積數量。
+it('stops while the main thread is behind and resumes with one acknowledgement', async () => {
+  const value = await openFixture()
+  value.output()
+  for (let now = 3010; now <= 3140; now += 10) {
+    value.advance(now)
+    value.delta()
+  }
+  value.engine.pace()
+  expect(value.ack).toHaveBeenCalledTimes(1)
+  for (let now = 3151; now <= 3900; now += 10) {
+    value.advance(now)
+    value.delta()
+    value.engine.pace()
+  }
+  expect(value.ack).toHaveBeenCalledTimes(1)
+  value.advance(4300)
+  value.engine.presented({ ...value.tags.at(-1)!, drawn: true })
+  expect(value.ack).toHaveBeenCalledTimes(2)
+  value.engine.dispose()
+})
+// 解碼或待處理超過既有門檻時停止提前確認。
+it('stops early acknowledgements while decoding is behind', async () => {
+  const value = await openFixture()
+  Object.assign(value.port, { decodeQueueSize: 5 })
+  value.delta()
+  value.engine.pace()
+  expect(value.ack).not.toHaveBeenCalled()
+  Object.assign(value.port, { decodeQueueSize: 8 })
+  for (let index = 0; index < 9; index++) value.delta()
+  Object.assign(value.port, { decodeQueueSize: 4 })
+  value.engine.pace()
+  expect(value.ack).not.toHaveBeenCalled()
+  value.callbacks().dequeue()
+  value.engine.pace()
+  expect(value.ack).toHaveBeenCalledTimes(1)
+  value.engine.dispose()
+})
+// 網路停頓後最多 16 張同時到達，既有佇列須能容納。
+it('accepts a full window of frames arriving together', async () => {
+  const value = await openFixture()
+  Object.assign(value.port, { decodeQueueSize: 8 })
+  for (let index = 0; index < ACK_LIMITS.max; index++) value.delta()
+  expect(value.hooks.failure).not.toHaveBeenCalled()
+  value.engine.dispose()
+})
+// 回報中斷而收回時，已收到但未確認的畫面由計時器補送，不必等受控端逾時。
+it('settles an owed acknowledgement when falling back to one-by-one', async () => {
+  const value = await openFixture()
+  value.delta()
+  value.present()
+  expect(value.ack).not.toHaveBeenCalled()
+  value.advance(3000 + ACK_LIMITS.staleMs + 1)
+  value.engine.pace()
+  value.engine.pace()
+  expect(value.ack).toHaveBeenCalledTimes(1)
+  value.engine.dispose()
+})
+// 串流中換解析度會重新配置；等待期間不提前確認，完成後不得停住。
+it.each(['merge', 'queue'] as const)(
+  'continues after reconfiguration on a %s peer',
+  async (kind) => {
+    const value = await openFixture(kind)
+    value.engine.updateDisplay({ display: 1, width: 320, height: 240 })
+    const next = { ...packet(), display: 1 }
+    value.engine.receive(next)
+    value.engine.pace()
+    expect(value.ack).not.toHaveBeenCalled()
+    await Promise.resolve()
+    await Promise.resolve()
+    value.engine.pace()
+    expect(value.ack).toHaveBeenCalledTimes(1)
+    value.engine.dispose()
+    value.engine.pace()
+    expect(value.ack).toHaveBeenCalledTimes(1)
+  },
+)

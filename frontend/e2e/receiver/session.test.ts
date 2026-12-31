@@ -792,6 +792,7 @@ it('interoperates with the production LoginProtocol and PeerCrypto', async () =>
     },
     clipboard: () => undefined,
     activity: () => undefined,
+    delay: () => undefined,
   }
   const protocol = new LoginProtocol(ready, callbacks, { profiles: { vp8: ['vp8'] } })
   try {
