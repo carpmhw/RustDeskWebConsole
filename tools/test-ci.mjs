@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -11,7 +11,9 @@ import {
   verificationPassed,
   verificationScope,
   affectsTestTools,
+  MANUAL_SUITES,
 } from './ci.mjs'
+import { SUITES } from './regression-suites.mjs'
 
 // fixture 僅使用臨時目錄；完成或失敗皆清理本測試擁有的檔案。
 function fixture(action) {
@@ -153,6 +155,56 @@ test('verification policy separates daily work from main promotion and manual ac
   assert.deepEqual(verificationScope(['src/app.cs'], 'pull_request'), { mode: 'full', tools: true })
 })
 
+// 只有手動執行可改選單一套件；其他事件即使帶有套件名稱也維持原本範圍，未知名稱不得降級執行。
+test('manual suite selection never narrows automatic verification', () => {
+  const full = { mode: 'full', tools: true }
+  for (const suite of MANUAL_SUITES) {
+    assert.deepEqual(verificationScope(null, 'workflow_dispatch', '', suite), {
+      mode: 'suite',
+      tools: false,
+    })
+    assert.deepEqual(verificationScope(['README.md'], 'pull_request', 'main', suite), full)
+    assert.deepEqual(verificationScope(['src/app.cs'], 'push', 'dev', suite), {
+      mode: 'basic',
+      tools: false,
+    })
+    assert.deepEqual(verificationScope(['README.md'], 'push', 'dev', suite), {
+      mode: 'docs',
+      tools: false,
+    })
+  }
+  for (const suite of [undefined, '', 'full'])
+    assert.deepEqual(verificationScope(null, 'workflow_dispatch', '', suite), full)
+  for (const suite of ['compat', 'unknown', 'constructor'])
+    assert.throws(() => verificationScope(null, 'workflow_dispatch', '', suite))
+})
+
+// 共用runner只提供不含真機的套件；選單、執行條件與必要檢查名稱必須與程式一致。
+test('workflow offers only isolated suites and keeps the required check name', () => {
+  for (const suite of MANUAL_SUITES)
+    assert.equal(
+      SUITES[suite].cases.some((item) => item.kind === '真機' || item.requires?.length),
+      false,
+    )
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8')
+  assert.ok(workflow.includes(`options: [${['full', ...MANUAL_SUITES].join(', ')}]`))
+  assert.doesNotMatch(workflow, /RDWEB_WINDOWS|regression-suites\.mjs compat/)
+  // 一般檢查只列出明確範圍，不會因新增範圍而意外擴大或執行。
+  assert.ok(
+    workflow.includes(`if: contains(fromJSON('["basic", "full"]'), needs.changes.outputs.mode)`),
+  )
+  assert.match(
+    workflow,
+    /regression:\n {4}needs: changes\n {4}if: needs\.changes\.outputs\.mode == 'suite'/,
+  )
+  // 單一套件的結果不得以 build-test 名義滿足 main 的必要檢查。
+  assert.ok(
+    workflow.includes(
+      "name: ${{ (inputs.suite || 'full') == 'full' && 'build-test' || 'regression-suite' }}",
+    ),
+  )
+})
+
 // 依賴、協定 helper、部署與 SDK 的變更不能漏掉診斷工具回歸。
 test('tool regressions follow tool and shared dependency changes', () => {
   for (const path of [
@@ -184,28 +236,34 @@ test('fixed gate rejects failed cancelled missing and unexpectedly skipped jobs'
     ['basic', 'false'],
     ['basic', 'true'],
     ['full', 'true'],
+    ['suite', 'false'],
   ]) {
     const needs = {
       changes: { result: 'success', outputs: { mode, tools } },
       docs: { result: 'success' },
-      checks: { result: mode === 'docs' ? 'skipped' : 'success' },
+      checks: { result: ['docs', 'suite'].includes(mode) ? 'skipped' : 'success' },
       tools: { result: tools === 'true' ? 'success' : 'skipped' },
+      regression: { result: mode === 'suite' ? 'success' : 'skipped' },
     }
     for (const job of ['runtime', 'browser', 'e2e', 'rustdesk-desktop'])
       needs[job] = { result: mode === 'full' ? 'success' : 'skipped' }
-    assert.equal(verificationPassed(needs), true)
+    // 單一套件只在手動執行時有效，其他事件不得以此降低範圍。
+    const event = mode === 'suite' ? 'workflow_dispatch' : undefined
+    assert.equal(verificationPassed(needs, event), true)
     assert.equal(verificationPassed(needs, 'pull_request', 'main'), mode === 'full')
+    assert.equal(verificationPassed(needs, 'push'), mode !== 'suite')
     for (const job of Object.keys(needs)) {
       for (const result of ['failure', 'cancelled', 'success', 'skipped']) {
         const bad = JSON.parse(JSON.stringify(needs))
         bad[job].result = result
-        if (bad[job].result !== needs[job].result) assert.equal(verificationPassed(bad), false)
+        if (bad[job].result !== needs[job].result)
+          assert.equal(verificationPassed(bad, event), false)
       }
       const missing = JSON.parse(JSON.stringify(needs))
       delete missing[job]
-      assert.equal(verificationPassed(missing), false)
+      assert.equal(verificationPassed(missing, event), false)
     }
     needs.changes.outputs.mode = ''
-    assert.equal(verificationPassed(needs), false)
+    assert.equal(verificationPassed(needs, event), false)
   }
 })
