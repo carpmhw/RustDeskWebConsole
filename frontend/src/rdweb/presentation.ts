@@ -18,6 +18,10 @@ export class PresentationGate {
   get hasCredit(): boolean {
     return !this.#closed && !this.#inflight
   }
+  // Main 逾時未回報呈現代表本機落後，不應再讓受控端多送；沒有在途影格不算落後。
+  behind(limitMs: number): boolean {
+    return this.#inflight !== null && this.now() - this.#inflight.sentAt > limitMs
+  }
   // 先作廢pending，保留原inflight tag供舊generation正確釋放。
   reset(generation: number): void {
     this.#generation = generation

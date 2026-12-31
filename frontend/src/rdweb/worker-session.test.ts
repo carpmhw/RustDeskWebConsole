@@ -137,7 +137,7 @@ async function encryptedFixture(
   const receive = (message: hbb.IMessage): void =>
     socket.message(nacl.secretbox(encodeMessage(message), nonce(++counter), key))
   // 回覆當次worker要求的公開proof，驗真正encrypted LoginResponse。
-  const login = async (): Promise<void> => {
+  const login = async (version = '1.4.2'): Promise<void> => {
     receive({ hash: { salt: 's', challenge: 'c' } })
     session.handle({ type: 'assist-result', revision: 1, proof: new Uint8Array(32) })
     await settle()
@@ -145,7 +145,7 @@ async function encryptedFixture(
       loginResponse: {
         peerInfo: {
           platform: 'Linux',
-          version: '1.4.2',
+          version,
           displays: [{ width: 320, height: 240, x: -320 }],
         },
       },
@@ -819,5 +819,58 @@ it('classifies a backend error before ready as a generic connection failure', as
       { type: 'failure', revision: 1, code, cause: 'fatal' },
     ])
     session.dispose()
+  }
+})
+// 受控端回報的延遲只影響確認節奏：不送往 Main，session 結束後計時器停止。
+it('paces video acknowledgements from peer delay and stops after disposal', async () => {
+  vi.useFakeTimers()
+  let now = 0
+  const p = await encryptedFixture(undefined, {
+    now: () => now,
+    query: async (config) => ({ supported: true, config }),
+    factory: () => ({ decodeQueueSize: 0, configure: vi.fn(), decode: vi.fn(), close: vi.fn() }),
+  })
+  // 只計算解密後的影像確認，其他控制訊息不列入。
+  const acks = () =>
+    p.socket.sent.slice(1).filter((bytes, index) => {
+      const plain = nacl.secretbox.open(bytes, nonce(BigInt(index + 1)), p.key)!
+      return decodeMessage(plain).misc?.videoReceived
+    }).length
+  const sample = samples.find((value) => value.codec === 'vp9')!
+  // 每次送入一張真實公開影格。
+  const video = (index: number) =>
+    p.receive({
+      videoFrame: {
+        display: 0,
+        vp9s: {
+          frames: [
+            {
+              key: sample.frames[index]!.key,
+              data: Uint8Array.from(atob(sample.frames[index]!.data), (c) => c.charCodeAt(0)),
+            },
+          ],
+        },
+      },
+    })
+  try {
+    await p.login('1.5.0')
+    video(0)
+    await settle()
+    for (const second of [1000, 2000, 3000]) {
+      now = second
+      p.receive({ testDelay: { time: 1, lastDelay: 100 } })
+    }
+    const before = acks()
+    video(1)
+    expect(acks()).toBe(before)
+    vi.advanceTimersByTime(100)
+    expect(acks()).toBe(before + 3)
+    expect(JSON.stringify(p.messages)).not.toMatch(/delay/i)
+    p.session.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    p.session.dispose()
+    p.key.fill(0)
+    vi.useRealTimers()
   }
 })

@@ -5,6 +5,7 @@ import { frame, WireFramer } from './framing'
 import { LoginProtocol } from './protocol'
 import { MediaDecoder } from './media-decoder'
 import { MediaMeter } from './media-meter'
+import { ACK_LIMITS, AckPacer, ackBehavior } from './ack-pacer'
 import { probeCodecs } from './capabilities'
 import { parseReady, failureCode } from './types'
 import { hbb } from './codec'
@@ -55,6 +56,7 @@ export class ProtocolWorkerSession {
   #transport: 'tcp' | 'ws' = 'tcp'
   #timer: ReturnType<typeof setTimeout> | null = null
   #ticker: ReturnType<typeof setInterval> | null = null
+  #pacing: ReturnType<typeof setInterval> | null = null
   #resolve: ((proof: Uint8Array) => void) | null = null
   #reject: (() => void) | null = null
   #input: WorkerInputSender | null = null
@@ -232,13 +234,15 @@ export class ProtocolWorkerSession {
               // PeerInfo不關閉連線，開始有界media等待。
               verified: (peer) => {
                 this.post({ type: 'peer', revision: this.#revision, peer })
-                if (!this.#media) this.createMedia()
+                if (!this.#media) this.createMedia(peer.version)
                 this.#media!.updateDisplay(peer)
               },
               // Media同步ownedcopy後protocol才清plaintext。
               video: (packet) => {
                 if (!this.#networkTimer) this.#media?.receive(packet)
               },
+              // 延遲回報只供確認節奏，登入前尚無media時忽略。
+              delay: (value) => this.#media?.delay(value),
               // 同螢幕幾何更新重配generation。
               display: (display) => this.#media?.updateDisplay(display),
               // 協定失敗立刻銷毀session。
@@ -301,7 +305,7 @@ export class ProtocolWorkerSession {
     this.post({ type: 'phase', revision: this.#revision, phase: 'awaiting_ready' })
   }
   // 所有media控制都回同一crypto channel，不另建WS或降級。
-  private createMedia(): void {
+  private createMedia(version: string): void {
     this.#meter = new MediaMeter(this.dependencies.now)
     this.#media = new MediaDecoder(
       this.#caps!,
@@ -340,7 +344,18 @@ export class ProtocolWorkerSession {
       this.dependencies.factory,
       this.dependencies.now,
       this.#meter,
+      new AckPacer(this.dependencies.now, ackBehavior(version)),
     )
+    // 節奏須高於共用ticker的250ms；網路候選期間不送，錯誤分類與ticker相同。
+    this.#pacing = setInterval(() => {
+      if (this.#closed || this.#networkTimer) return
+      try {
+        this.#media?.pace()
+      } catch (error) {
+        if (error instanceof TransportFault) this.networkCandidate()
+        else this.fail('protocol_error')
+      }
+    }, ACK_LIMITS.intervalMs)
     // 真時間deadline不靠新增影像或heartbeat延長。
   }
   // probe後建立唯一互動owners，native／HTTP與所有加密sender都維持原分工。
@@ -443,8 +458,10 @@ export class ProtocolWorkerSession {
     this.#framer = null
     if (this.#timer) clearTimeout(this.#timer)
     if (this.#ticker) clearInterval(this.#ticker)
+    if (this.#pacing) clearInterval(this.#pacing)
     this.#timer = null
     this.#ticker = null
+    this.#pacing = null
     this.#reject?.()
     this.#reject = null
     this.#resolve = null

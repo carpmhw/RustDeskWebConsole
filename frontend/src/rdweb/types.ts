@@ -75,6 +75,8 @@ export interface Callbacks {
   clipboard: (value: hbb.Message) => void
   // 只代表有效MAC活動，明文SignedId／heartbeat不算。
   activity: () => void
+  // 受控端自報的往返加排隊毫秒數，0 代表尚未量到；只供影像確認節奏，不得顯示或保存。
+  delay: (value: number) => void
 }
 // 嚴格解析public control metadata，防未驗證SignedId自建trust root。
 export function parseReady(raw: unknown, target: string, peer: string): Ready {

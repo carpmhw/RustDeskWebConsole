@@ -11,6 +11,7 @@ import type { DecoderFactory } from './decoder'
 import { DecodeQueue, type DecoderPort } from './decoder'
 import { PresentationGate } from './presentation'
 import { MediaMeter } from './media-meter'
+import { ACK_LIMITS, AckPacer } from './ack-pacer'
 import {
   readVp8Key,
   readVp9Key,
@@ -63,6 +64,8 @@ export class MediaDecoder {
     private readonly now: () => number,
     // 量測只旁觀既有流程，不改變佇列、credit或ACK。
     private readonly meter: MediaMeter = new MediaMeter(now),
+    // 未提供受控端版本時維持逐張確認。
+    private readonly pacer: AckPacer = new AckPacer(now, 'unknown'),
   ) {
     this.#queue = new DecodeQueue(this.holdingPort(), (timestamp) => meter.submitted(timestamp))
     this.#gate = new PresentationGate(
@@ -133,6 +136,7 @@ export class MediaDecoder {
   receive(value: VideoPacket): void {
     this.tick()
     if (this.#closed) return
+    this.pacer.received()
     try {
       if (
         !this.#display ||
@@ -290,19 +294,43 @@ export class MediaDecoder {
         this.configure()
       })
   }
+  // 解碼與待處理的低水位，逐張與提前確認共用同一門檻。
+  private get drained(): boolean {
+    return (
+      (this.#port?.decodeQueueSize ?? 0) <= 4 &&
+      this.#queue.count <= 8 &&
+      this.#queue.bytes <= 8388608
+    )
+  }
   // ACK只有旗標，不累積帶序號的清單，兩種credit分開管理。
   private tryAck(): void {
     if (
       this.#pendingAck &&
+      this.pacer.due &&
       this.#gate.hasCredit &&
       (this.#port || this.#waitingKey) &&
-      (this.#port?.decodeQueueSize ?? 0) <= 4 &&
-      this.#queue.count <= 8 &&
-      this.#queue.bytes <= 8388608
-    ) {
-      this.#pendingAck = false
-      this.hooks.ack()
-    }
+      this.drained
+    )
+      this.acknowledge()
+  }
+  // 提前確認也抵銷欠下的一次，切回逐張時不會重複補送。
+  private acknowledge(): void {
+    this.#pendingAck = false
+    this.pacer.sent()
+    this.hooks.ack()
+  }
+  // 受控端回報的延遲只用於調整確認節奏，不顯示也不保存。
+  delay(value: number): void {
+    this.pacer.report(value)
+  }
+  // 由固定間隔的計時器呼叫，每次至多一個；不能提前時仍檢查是否欠一次，避免切換後停住。
+  // 只有配置完成且本機未落後才提前，重新配置期間不增加在途畫面。
+  pace(): void {
+    this.tick()
+    if (this.#closed) return
+    if (this.pacer.early && this.#port && this.drained && !this.#gate.behind(ACK_LIMITS.gapMs))
+      this.acknowledge()
+    else this.tryAck()
   }
   // 精確還Main credit後先ACK再drain，舊generation回覆不標記成功。
   presented(value: Presented): void {

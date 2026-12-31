@@ -47,6 +47,7 @@ export class LoginProtocol {
       const message = decodeMessage(plaintext)
       if (message.testDelay) {
         this.send({ testDelay: { time: message.testDelay.time, fromClient: false } })
+        this.callbacks.delay(message.testDelay.lastDelay ?? 0)
         this.callbacks.activity()
         return
       }

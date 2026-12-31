@@ -97,6 +97,7 @@ function peerFixture(
   const inputPeer = vi.fn(),
     permission = vi.fn(),
     activity = vi.fn(),
+    delay = vi.fn(),
     display = vi.fn()
   const text: Uint8Array[] = []
   // 同 Worker 回呼必須在 plaintext finally 前取得獨立ownedcopy。
@@ -131,6 +132,7 @@ function peerFixture(
       permission,
       clipboard,
       activity,
+      delay,
     },
     capabilities,
     observer,
@@ -167,6 +169,7 @@ function peerFixture(
     permission,
     clipboard,
     activity,
+    delay,
     display,
     text,
   }
@@ -378,12 +381,14 @@ it('maintains nonce order while login assist is pending', async () => {
   try {
     peer.receive({ hash: { salt: 's', challenge: 'c' } }, 1n)
     peer.receive({ testDelay: { time: 123, fromClient: false } }, 2n)
+    expect(peer.delay).toHaveBeenLastCalledWith(0)
     peer.receive({ misc: { permissionInfo: {} } }, 3n)
     const delay = decodeMessage(
       nacl.secretbox.open(peer.sends[1]!, nonce(1n), peer.key)!,
     ).testDelay!
     expect(delay.time.toString()).toBe('123')
     expect(delay.fromClient).toBe(false)
+    expect(delay.lastDelay).toBe(0)
     complete(new Uint8Array(32))
     await Promise.resolve()
     expect(decodeMessage(nacl.secretbox.open(peer.sends[2]!, nonce(2n), peer.key)!).union).toBe(
@@ -490,6 +495,7 @@ it('authenticates through NaCl and requires an encrypted PeerInfo', async () => 
       permission: vi.fn(),
       clipboard: vi.fn(),
       activity: vi.fn(),
+      delay: vi.fn(),
     },
     capabilities,
   )
@@ -573,6 +579,7 @@ it('ignores late assist results after disposal', async () => {
       permission: vi.fn(),
       clipboard: vi.fn(),
       activity: vi.fn(),
+      delay: vi.fn(),
     },
     capabilities,
   )
