@@ -103,6 +103,10 @@ let input: InputController | null = null
 let channel: InputChannel | null = null
 let domClipboard: ClipboardDialog | null = null
 let activeRevision = 0
+// 切回分頁會在同一連線重建通道；編號在整個畫面內只增不減，Worker才不會視為重播。
+const batchSequence = { last: 0 }
+// 所有權仍在Host，這裡只用來通知分頁可見狀態；已收尾的實例收到通知不會有作用。
+let renderer: CanvasRenderer | null = null
 const clipboardDirection = ref<'none' | 'send' | 'copy'>('none')
 let alive = true
 const now = interactionClock()
@@ -168,7 +172,7 @@ function ensureInput(revision: number): void {
       if (channel === owned) host.failInput(revision)
     },
     now,
-    { issue: operationIssue },
+    { issue: operationIssue, batchSequence },
   )
   channel = owned
   input = new InputController(canvas.value, ime.value, owned, operationIssue)
@@ -210,7 +214,9 @@ const host = new ConsoleHost(
   // Main唯一renderer owner，每次明確重試重建，不重用已closed實例。
   (ack, failure, fps) => {
     if (!canvas.value) throw new Error('video_unsupported')
-    return new CanvasRenderer(canvas.value, ack, failure, undefined, undefined, fps)
+    renderer = new CanvasRenderer(canvas.value, ack, failure, undefined, undefined, fps)
+    renderer.setVisible(document.visibilityState !== 'hidden')
+    return renderer
   },
   undefined,
   undefined,
@@ -443,6 +449,7 @@ function visibilityChanged(): void {
     ensureInput(activeRevision)
     input?.setState(inputState.value)
   }
+  renderer?.setVisible(visible)
   session.setVisible(visible)
 }
 // bfcache／pagehide也取消operation，不能把native資源留到重新顯示。

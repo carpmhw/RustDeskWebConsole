@@ -23,6 +23,7 @@ export class CanvasRenderer implements RenderPort {
   #revision = 0
   #generation = 0
   #closed = false
+  #visible = true
   #pending: { frame: VideoFrame; tag: FrameTag } | null = null
   #raf: number | null = null
   #context: CanvasRenderingContext2D
@@ -86,9 +87,21 @@ export class CanvasRenderer implements RenderPort {
       return
     }
     this.#pending = { frame, tag: safeTag }
+    if (!this.#visible) {
+      this.render()
+      return
+    }
     // RAF執行前也再次驗generation與ownership。
     const schedule = this.schedule
     this.#raf = schedule(() => this.render())
+  }
+  // 隱藏的分頁不會執行RAF，影格滯留30秒即被判定逾時；改為收到就畫並歸還名額，已排定者也立即完成。
+  setVisible(value: boolean): void {
+    this.#visible = value
+    if (value || this.#raf === null) return
+    const cancel = this.cancel
+    cancel(this.#raf)
+    this.render()
   }
   // 真draw才presented，finally close後再回credit，任何例外固定分類。
   private render(): void {

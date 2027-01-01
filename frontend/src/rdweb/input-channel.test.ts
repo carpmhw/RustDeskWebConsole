@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { InputChannel } from './input-channel'
+import { WorkerInputSender } from './worker-input'
 import type { InputBatch, InputState, InputIntent } from './interaction-types'
 const state: InputState = {
   revision: 2,
@@ -556,4 +557,51 @@ it('holds the next hover move until the thirty hertz interval elapses', () => {
   c.tick()
   expect(batches).toHaveLength(2)
   expect((batches[1]!.events[0] as Extract<InputIntent, { kind: 'move' }>).x).toBe(2)
+})
+// 分頁切走再切回會在同一連線重建通道；編號必須接續，否則 Worker 視為重播並結束連線。
+it('continues batch ids when the channel is rebuilt on the same connection', () => {
+  const batches: InputBatch[] = []
+  let current: InputChannel
+  const worker = new WorkerInputSender(
+    state.revision,
+    vi.fn(),
+    (value) => (latest = value),
+    (ack) => current.ack(ack),
+    vi.fn(),
+  )
+  let latest!: InputState
+  const batchSequence = { last: 0 }
+  // 與主控台切回分頁相同：新通道、同一連線狀態，由使用者重新取得焦點。
+  const rebuild = (): InputChannel => {
+    const channel = new InputChannel(
+      (batch) => {
+        batches.push(batch)
+      },
+      () => worker.release(),
+      vi.fn(),
+      () => 0,
+      { batchSequence },
+    )
+    channel.setState(latest)
+    channel.focus()
+    return channel
+  }
+  worker.setPeer({
+    geometry: { display: 0, width: 320, height: 240, x: 0, y: 0 },
+    platform: 'linux',
+    sas: false,
+    x11: false,
+  })
+  worker.media(1, true)
+  current = rebuild()
+  for (const down of [true, false]) {
+    current.enqueue({ ...key, down })
+    worker.receive(batches.at(-1)!)
+  }
+  current.dispose()
+  current = rebuild()
+  current.enqueue(key)
+  expect(batches.at(-1)!.batch_id).toBe(3)
+  expect(() => worker.receive(batches.at(-1)!)).not.toThrow()
+  expect(current.inflight).toBe(false)
 })

@@ -18,7 +18,9 @@ function eventBytes(value: InputIntent): number {
   }
 }
 // Windows文字控速選項；textGapMs預設為INTERACTION_LIMITS.textGapMs，schedule供測試注入。
+// batchSequence由重建通道的呼叫端持有：Worker在同一連線只接受遞增編號，新通道必須接續而非從1重來。
 export interface InputChannelOptions {
+  batchSequence?: { last: number }
   textGapMs?: number
   issue?: (code: OperationCode) => void
   schedule?: (wake: () => void, ms: number) => () => void
@@ -41,7 +43,7 @@ export class InputChannel {
   private queue: InputIntent[] = []
   private latest: Extract<InputIntent, { kind: 'move' }> | null = null
   private size = 0
-  private sequence = 0
+  private readonly batchSequence: { last: number }
   private waiting: (InputTag & { deadline: number; textRest: boolean }) | null = null
   private textReadyAt = -Infinity
   private busyIssued = false
@@ -57,7 +59,9 @@ export class InputChannel {
     private readonly fail: (c: 'input_backpressure') => void,
     private readonly now: () => number,
     private readonly options: InputChannelOptions = {},
-  ) {}
+  ) {
+    this.batchSequence = options.batchSequence ?? { last: 0 }
+  }
   // 只有Windows受控端才逐code point控速。
   private get paced(): boolean {
     return this.state?.platform === 'windows'
@@ -219,14 +223,14 @@ export class InputChannel {
     }
     if (!this.queue.some((e) => e.kind === 'text')) this.busyIssued = false
     if (!events.length) return
-    if (this.sequence >= Number.MAX_SAFE_INTEGER) {
+    if (this.batchSequence.last >= Number.MAX_SAFE_INTEGER) {
       this.overflow()
       return
     }
     const tag = {
       revision: this.state.revision,
       input_generation: this.state.input_generation,
-      batch_id: ++this.sequence,
+      batch_id: ++this.batchSequence.last,
     }
     for (const event of events) {
       const id = controlId(event)

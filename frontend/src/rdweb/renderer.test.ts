@@ -315,3 +315,72 @@ it('averages successful draw time and reports no sample for a static window', as
   expect(f.draws).toEqual([6, null])
   f.renderer.dispose()
 })
+// 背景案例共用：排程永不執行，與瀏覽器隱藏分頁時停止畫面更新相同。
+function hiddenFixture() {
+  const context = { drawImage: vi.fn(), clearRect: vi.fn() }
+  const canvas = { width: 320, height: 240, getContext: () => context }
+  const ack = vi.fn(),
+    fail = vi.fn(),
+    cancel = vi.fn(),
+    schedule = vi.fn(() => 7)
+  const renderer = new CanvasRenderer(
+    canvas as unknown as HTMLCanvasElement,
+    ack,
+    fail,
+    schedule,
+    cancel,
+  )
+  renderer.setFormat(1, 1, { display: 0, width: 320, height: 240 })
+  // 每張影格各自記錄釋放次數，確認沒有重複或遺漏。
+  const accept = (frame_id: number) => {
+    const close = vi.fn()
+    renderer.accept(
+      { codedWidth: 320, codedHeight: 240, displayWidth: 320, displayHeight: 240, close } as never,
+      { revision: 1, generation: 1, frame_id },
+    )
+    return close
+  }
+  return { renderer, context, ack, fail, cancel, schedule, accept }
+}
+// 隱藏時不等畫面更新即繪製並歸還名額，背景分頁不會因影格滯留而被判定逾時。
+it('draws and acknowledges frames immediately while hidden', () => {
+  const f = hiddenFixture()
+  f.renderer.setVisible(false)
+  const closes = [f.accept(1), f.accept(2)]
+  expect(f.schedule).not.toHaveBeenCalled()
+  expect(f.context.drawImage).toHaveBeenCalledTimes(2)
+  expect(f.ack.mock.calls.map(([value]) => [value.frame_id, value.drawn])).toEqual([
+    [1, true],
+    [2, true],
+  ])
+  for (const close of closes) expect(close).toHaveBeenCalledOnce()
+  expect(f.fail).not.toHaveBeenCalled()
+  f.renderer.dispose()
+})
+// 切走當下已排定的影格不會再等到畫面更新，必須立即完成且不重複繪製。
+it('finishes the scheduled frame when the page becomes hidden', () => {
+  const f = hiddenFixture()
+  const close = f.accept(1)
+  expect(f.ack).not.toHaveBeenCalled()
+  f.renderer.setVisible(false)
+  expect(f.cancel).toHaveBeenCalledExactlyOnceWith(7)
+  expect(f.context.drawImage).toHaveBeenCalledOnce()
+  expect(f.ack).toHaveBeenCalledExactlyOnceWith({
+    revision: 1,
+    generation: 1,
+    frame_id: 1,
+    drawn: true,
+  })
+  expect(close).toHaveBeenCalledOnce()
+  f.renderer.dispose()
+})
+// 回到頁面後恢復依畫面更新節奏繪製。
+it('returns to scheduled drawing once visible again', () => {
+  const f = hiddenFixture()
+  f.renderer.setVisible(false)
+  f.renderer.setVisible(true)
+  f.accept(1)
+  expect(f.schedule).toHaveBeenCalledOnce()
+  expect(f.context.drawImage).not.toHaveBeenCalled()
+  f.renderer.dispose()
+})
