@@ -63,7 +63,7 @@ node tools/regression-suites.mjs deploy
 | `daily`   | 公開 UI harness，以及管理功能在 `/a/b/c + preserve` 的代表路徑；不代表完整部署矩陣     | Docker、Playwright Chromium                  |
 | `deploy`  | 兩容器與單容器各六組（三個 base path × `preserve`／`strip`），另含單容器監督行為       | 同上，另需免密碼 sudo                        |
 | `longrun` | `/rdweb + preserve` 的重連安全、長時、ingress 與連續 50 次可靠性                       | Docker、Playwright Chromium                  |
-| `compat`  | Linux X11／1.5.0 與 Windows 11／1.5.1，各以 Chromium、Edge 執行；另列 Windows 工具契約 | 同上，另需 Microsoft Edge 與 Windows runtime |
+| `compat`  | Linux X11／1.5.0 與 Windows 11／1.5.5，各以 Chromium、Edge 執行；另列 Windows 工具契約 | 同上，另需 Microsoft Edge 與 Windows runtime |
 
 | 結果   | 意義                                                                                          |
 | ------ | --------------------------------------------------------------------------------------------- |

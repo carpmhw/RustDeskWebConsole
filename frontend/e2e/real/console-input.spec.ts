@@ -304,6 +304,62 @@ for (const transport of platforms.includes('linux') ? (['tcp', 'ws'] as const) :
       await fixture.context.dispose()
     }
   })
+  // 切到其他分頁再切回：隱藏期間不執行RAF仍持續呈現，切回後同一連線可繼續操作而不被視為重播。
+  test('public Linux console survives hiding the tab over ' + transport, async ({ page }) => {
+    // headless分頁恆為可見；以可見狀態與暫停RAF重現瀏覽器對背景分頁的行為，不改產品計時。
+    await page.context().addInitScript(() => {
+      const frame = window.requestAnimationFrame.bind(window)
+      const held: FrameRequestCallback[] = []
+      let hidden = false
+      window.requestAnimationFrame = (callback) => (hidden ? -held.push(callback) : frame(callback))
+      Object.defineProperty(document, 'visibilityState', {
+        configurable: true,
+        get: () => (hidden ? 'hidden' : 'visible'),
+      })
+      window.addEventListener('rdweb-test-visibility', (event) => {
+        hidden = (event as CustomEvent<boolean>).detail
+        document.dispatchEvent(new Event('visibilitychange'))
+        if (!hidden) for (const callback of held.splice(0)) frame(callback)
+      })
+    })
+    const fixture = await prepareLinuxInputTarget(transport)
+    try {
+      const consolePage = await openOfficialConsole(page, fixture)
+      await waitForInputVideo(consolePage, fixture)
+      // 只切換測試端的可見狀態，不觸碰連線或輸入元件。
+      const setHidden = (hidden: boolean): Promise<void> =>
+        consolePage.evaluate((detail) => {
+          window.dispatchEvent(new CustomEvent('rdweb-test-visibility', { detail }))
+        }, hidden)
+      // 點擊取得焦點並按一次F8，等公開事件計數確認已送達受控端。
+      const operate = async (): Promise<void> => {
+        const before = publicEventCounts()
+        await clickRemote(consolePage, fixture.observer!.x + 120, fixture.observer!.y + 120)
+        await expect(consolePage.getByTestId('console-input-active')).toBeVisible()
+        await consolePage.keyboard.press('F8')
+        await expect
+          .poll(
+            /* 只比較公開按下次數。 */ () => {
+              const after = publicEventCounts()
+              return [after.keyPress - before.keyPress, after.mousePress - before.mousePress]
+            },
+            { timeout: 10000 },
+          )
+          .toEqual([1, 1])
+      }
+      await operate()
+      await setHidden(true)
+      expect(await clockChanges(consolePage)).toBe(true)
+      await setHidden(false)
+      await expect(consolePage.getByTestId('console-input-active')).toHaveCount(0)
+      await operate()
+      await expect(consolePage.getByTestId('console-streaming')).toBeVisible()
+      await consolePage.getByTestId('console-end').click()
+      await consolePage.close()
+    } finally {
+      await fixture.context.dispose()
+    }
+  })
   // 真受控端滑鼠語意：縮放後左／右／中鍵、拖曳、滾輪方向與座標，及失焦時放開已按住的修飾鍵。
   test('public Linux native pointer semantics over ' + transport, async ({ page }) => {
     const fixture = await prepareLinuxInputTarget(transport)

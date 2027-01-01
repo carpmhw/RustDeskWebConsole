@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -215,8 +216,8 @@ public sealed class TargetIntegrationTests(ITestOutputHelper output)
     [Fact]
     public async Task ListActivityUsesFixedIndexedQueries()
     {
-        var recorder = new CommandRecorder();
-        await using var factory = new TestApplicationFactory(builder => builder.ConfigureServices(services => services.ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(recorder))));
+        var accessor = new HttpContextAccessor(); var recorder = new CommandRecorder(accessor);
+        await using var factory = new TestApplicationFactory(builder => builder.ConfigureServices(services => services.AddSingleton<IHttpContextAccessor>(accessor).ConfigureDbContext<AppDbContext>(options => options.AddInterceptors(recorder))));
         var server = await SeedServerAsync(factory); using var admin = await LoginAsync(factory, "admin", "admin");
         await using (var database = await factory.Services.GetRequiredService<IDbContextFactory<AppDbContext>>().CreateDbContextAsync())
         {
@@ -276,15 +277,16 @@ public sealed class TargetIntegrationTests(ITestOutputHelper output)
         client.DefaultRequestHeaders.Authorization = new("Bearer", (await login.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("access_token").GetString()); return client;
     }
 
-    // 記錄 EF 實際送出的查詢與參數，供核對次數與查詢計畫；只看公開 fixture。
-    private sealed class CommandRecorder : DbCommandInterceptor
+    // 記錄 EF 在 HTTP 請求內實際送出的查詢與參數，供核對次數與查詢計畫；只看公開 fixture。
+    // 登入稽核等背景寫入的時間點不固定，可能落在受測請求期間，因此沒有 HttpContext 的命令不計入。
+    private sealed class CommandRecorder(IHttpContextAccessor accessor) : DbCommandInterceptor
     {
         public System.Collections.Concurrent.ConcurrentQueue<(string Sql, (string, object?)[] Parameters)> Commands { get; } = new();
         // 執行前複製內容，不改變查詢行為。
         public override ValueTask<InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(System.Data.Common.DbCommand command, CommandEventData eventData,
             InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            Commands.Enqueue((command.CommandText, command.Parameters.Cast<System.Data.Common.DbParameter>().Select(item => (item.ParameterName, item.Value)).ToArray()));
+            if (accessor.HttpContext != null) Commands.Enqueue((command.CommandText, command.Parameters.Cast<System.Data.Common.DbParameter>().Select(item => (item.ParameterName, item.Value)).ToArray()));
             return ValueTask.FromResult(result);
         }
     }

@@ -15,6 +15,10 @@ public sealed class AuditRetentionServiceTests
         public override DateTimeOffset GetUtcNow() => now;
     }
 
+    // 主機啟動時也會自行清除一次且時間點不固定，可能搶先刪除測試資料；移除該背景服務，只驗證測試直接呼叫的清除。
+    private static TestApplicationFactory CreateHost() => new(builder => builder.ConfigureServices(services =>
+        services.Remove(services.Single(descriptor => descriptor.ImplementationType == typeof(AuditRetentionService)))));
+
     // 以測試主機的資料庫與稽核佇列建立服務，並設定保留天數。
     private static async Task<(AuditRetentionService Service, IDbContextFactory<AppDbContext> Factory)> CreateAsync(TestApplicationFactory host, DateTimeOffset now, int days)
     {
@@ -31,7 +35,7 @@ public sealed class AuditRetentionServiceTests
     [Fact]
     public async Task PurgesExpiredRowsAndRecordsCount()
     {
-        await using var host = new TestApplicationFactory();
+        await using var host = CreateHost();
         var now = DateTimeOffset.UtcNow;
         var (service, factory) = await CreateAsync(host, now, 30);
         await AuditIntegrationTests.SeedAuditAsync(host,
@@ -52,7 +56,7 @@ public sealed class AuditRetentionServiceTests
     [Fact]
     public async Task NoExpiredRowsMeansNoPurgeAudit()
     {
-        await using var host = new TestApplicationFactory();
+        await using var host = CreateHost();
         var now = DateTimeOffset.UtcNow;
         var (service, factory) = await CreateAsync(host, now, 30);
         await AuditIntegrationTests.SeedAuditAsync(host, new AuditLog { Timestamp = now.UtcDateTime.AddDays(-1), Action = "Login", Result = "Success" });
@@ -67,7 +71,7 @@ public sealed class AuditRetentionServiceTests
     [Fact]
     public async Task DeletesAcrossBatches()
     {
-        await using var host = new TestApplicationFactory();
+        await using var host = CreateHost();
         var now = DateTimeOffset.UtcNow;
         var (service, factory) = await CreateAsync(host, now, 30);
         var expired = AuditRetentionService.BatchSize * 2 + 17;

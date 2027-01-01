@@ -6,7 +6,7 @@ const BASES = ['/', '/rdweb', '/a/b/c']
 const MODES = ['preserve', 'strip']
 const RUNNERS = 'bash frontend/e2e/scripts/'
 const LINUX = { platform: 'Linux X11', version: 'RustDesk 1.5.0', kind: '隔離整合' }
-const WINDOWS = { platform: 'Windows 11', version: 'RustDesk 1.5.1', kind: '真機' }
+const WINDOWS = { platform: 'Windows 11', version: 'RustDesk 1.5.5', kind: '真機' }
 const EDGE = '/opt/microsoft/msedge/msedge'
 
 // 正式部署逐組執行 runner，任一組失敗仍可得知其餘組合的結果。
