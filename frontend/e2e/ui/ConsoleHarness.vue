@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import ConsoleToolbar from '../../src/components/ConsoleToolbar.vue'
 import ConsoleWorkspace from '../../src/components/ConsoleWorkspace.vue'
 import SessionQuality from '../../src/components/SessionQuality.vue'
 import ConnectionDiagnostics from '../../src/components/ConnectionDiagnostics.vue'
@@ -11,7 +12,8 @@ import type { MediaStats } from '../../src/rdweb/video-types'
 import { InputController } from '../../src/rdweb/input-controller'
 import { InputChannel } from '../../src/rdweb/input-channel'
 import { imageScale } from '../../src/rdweb/renderer'
-import type { Zoom } from '../../src/rdweb/video-types'
+import type { Quality, Zoom } from '../../src/rdweb/video-types'
+import type { InputState } from '../../src/rdweb/interaction-types'
 
 const focused = ref(false)
 const zoom = ref('fit')
@@ -90,6 +92,36 @@ function publicRetry(): void {
 // 前進公開時鐘一分鐘，驗證恢復顯示後重算而不是續數。
 function publicMinute(): void {
   skipped += 60000
+}
+// 工具列案例只換公開的權限與連線旗標；未指定時沿用可控制的 Linux 狀態。
+const publicInput: InputState = {
+  revision: 1,
+  input_generation: 1,
+  display: { display: 0, width: 320, height: 240 },
+  platform: 'linux',
+  sas: false,
+  ready: true,
+  keyboard: true,
+  clipboard: true,
+}
+const windowsInput: InputState = { ...publicInput, platform: 'windows', sas: true }
+const toolbarCases: Record<string, { input: InputState | null; online: boolean; busy: boolean }> = {
+  windows: { input: windowsInput, online: true, busy: false },
+  'windows-busy': { input: windowsInput, online: true, busy: true },
+  linux: { input: publicInput, online: true, busy: false },
+  'view-only': { input: { ...publicInput, keyboard: false }, online: true, busy: false },
+  offline: { input: null, online: false, busy: false },
+}
+const toolbarName = new URLSearchParams(location.search).get('toolbar')
+const toolbar = toolbarCases[toolbarName ?? 'linux']!
+const quality = ref<Quality>('balanced')
+const autoReconnect = ref(true)
+// 只記固定操作名稱與選項值，不執行剪貼簿、按鍵或連線。
+const toolbarEvents = ref<string[]>([])
+// 開關值由外層持有，與正式view相同地回寫。
+function publicReconnect(value: boolean): void {
+  autoReconnect.value = value
+  toolbarEvents.value.push('reconnect:' + value)
 }
 let controller: InputController | null = null
 let channel: InputChannel | null = null
@@ -190,16 +222,7 @@ onMounted(() => {
       state.issues++
     },
   )
-  controller.setState({
-    revision: 1,
-    input_generation: 1,
-    display: { display: 0, width: 320, height: 240 },
-    platform: 'linux',
-    sas: false,
-    ready: true,
-    keyboard: true,
-    clipboard: true,
-  })
+  controller.setState(publicInput)
   controller.bind()
   // 與正式view一樣以有界ticker推進原channel的move節流與deadline。
   ticker = setInterval(() => {
@@ -243,6 +266,9 @@ onBeforeUnmount(() => {
           <button type="button" data-testid="public-retry" @click="publicRetry">重試</button>
           <button type="button" data-testid="public-minute" @click="publicMinute">一分鐘</button>
         </template>
+        <output v-if="toolbarName" data-testid="public-toolbar-events">{{
+          JSON.stringify(toolbarEvents)
+        }}</output>
         <template v-if="failureControls">
           <button
             v-for="(_, name) in publicFailures"
@@ -258,33 +284,27 @@ onBeforeUnmount(() => {
       </div></template
     >
     <template #toolbar>
-      <section class="console-toolbar">
-        <label
-          >顯示比例<select v-model="zoom" data-testid="console-zoom">
-            <option value="fit">fit</option>
-            <option value="original">original</option>
-            <option v-for="value in ['0.5', '1', '1.5', '2']" :key="value" :value="value">
-              {{ value }}
-            </option>
-          </select></label
-        >
-        <button type="button" data-testid="console-fullscreen" @click="fullscreen">全螢幕</button>
-        <button type="button" data-testid="public-dialog-open" @click="openDialog">
-          公開文字框
-        </button>
-        <button type="button" data-testid="public-warning-toggle" @click="warning = !warning">
-          公開閒置警告
-        </button>
-        <button
-          type="button"
-          data-testid="console-info-toggle"
-          aria-controls="console-info-panel"
-          :aria-expanded="infoOpen"
-          @click="infoOpen = !infoOpen"
-        >
-          連線資訊
-        </button>
-      </section>
+      <ConsoleToolbar
+        v-model:zoom="zoom"
+        v-model:quality="quality"
+        v-model:info-open="infoOpen"
+        :input="toolbar.input"
+        :clipboard-available="toolbar.online"
+        :socket-open="toolbar.online"
+        :input-busy="toolbar.busy"
+        :has-video="toolbar.online"
+        :auto-reconnect="autoReconnect"
+        @clipboard-send="toolbarEvents.push('send')"
+        @clipboard-copy="toolbarEvents.push('copy')"
+        @quality-change="toolbarEvents.push('quality:' + quality)"
+        @fullscreen="fullscreen"
+        @cad="toolbarEvents.push('cad')"
+        @update:auto-reconnect="publicReconnect"
+      />
+      <button type="button" data-testid="public-dialog-open" @click="openDialog">公開文字框</button>
+      <button type="button" data-testid="public-warning-toggle" @click="warning = !warning">
+        公開閒置警告
+      </button>
     </template>
     <template #essential>
       <button type="button" data-testid="console-end" @click="end">結束</button>

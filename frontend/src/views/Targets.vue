@@ -6,13 +6,8 @@ import { usePreferencesStore } from '../stores/preferences'
 import { formatTimestamp } from '../utils/dateTime'
 import { placePopover } from '../utils/popover'
 import { takePendingTargetSearch } from '../utils/targetSearch'
-import type {
-  AvailableServer,
-  TargetGroups,
-  TargetListRow,
-  TargetPage,
-  TargetRow,
-} from '../api/management'
+import { useTargetList } from '../utils/useTargetList'
+import type { TargetRow } from '../api/management'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import TargetActivity from '../components/TargetActivity.vue'
 import TargetEditor from '../components/TargetEditor.vue'
@@ -22,23 +17,30 @@ defineOptions({ name: 'TargetsView' })
 const { t, te } = useI18n()
 const auth = useAuthStore()
 const preferences = usePreferencesStore()
-// 連續輸入群組時等停頓才查詢，避免佔用目標端點有限的並發額度。
-const GROUP_SUGGEST_DELAY = 250
-const rows = ref<TargetListRow[]>([])
-const servers = ref<AvailableServer[]>([])
-const count = ref(0)
-const page = ref(1)
-const pageSize = 20
-const q = ref('')
-const group = ref('')
-// 已套用條件與輸入草稿分離：換頁與 CSV 只用最後一次送出的條件。
-const applied = ref({ q: '', group: '' })
-const status = ref<'loading' | 'ready' | 'failed'>('loading')
-const loadError = ref<string | null>(null)
+const {
+  rows,
+  servers,
+  count,
+  page,
+  pageSize,
+  q,
+  group,
+  applied,
+  status,
+  loadError,
+  selected,
+  groupOptions,
+  groupTruncated,
+  groupFailed,
+  load,
+  changePage,
+  suggestGroups,
+  select,
+  ...list
+} = useTargetList(auth, closeMenus)
 const busy = ref(false)
 const error = ref<string | null>(null)
 const imported = ref<number | null>(null)
-const selected = ref(new Map<string, number>())
 const editing = ref(false)
 const editorTarget = ref<TargetRow | null>(null)
 const aclTarget = ref<TargetRow | null>(null)
@@ -46,17 +48,11 @@ const revealTarget = ref<TargetRow | null>(null)
 const fileInput = ref<HTMLInputElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
 const confirmDialog = ref<InstanceType<typeof ConfirmDialog> | null>(null)
-const groupOptions = ref<string[]>([])
-const groupTruncated = ref(false)
-const groupFailed = ref(false)
 const filtersOpen = ref(false)
 // 正在送出的收藏切換，避免同一列連點造成交錯結果。
 const favoritePending = ref(new Set<string>())
 const controller = new AbortController()
 let alive = true
-let loadRevision = 0
-let groupController: AbortController | null = null
-let groupTimer: ReturnType<typeof setTimeout> | null = null
 let returnFocus: HTMLElement | null = null
 const writer = computed(() => auth.user?.role === 'admin' || auth.user?.role === 'operator')
 const errorText = computed(() => describe(error.value))
@@ -71,52 +67,10 @@ const activityAsOf = computed(() => rows.value[0]?.activity?.as_of ?? null)
 function describe(code: string | null): string {
   return t(te('errors.' + code) ? 'errors.' + code : 'errors.service_unavailable')
 }
-// 最新查詢才更新列表；開始時清除版本選取並關閉舊列選單，失敗時不留下與條件不符的舊資料。
-async function load(): Promise<void> {
-  const current = ++loadRevision
-  status.value = 'loading'
-  loadError.value = null
-  selected.value.clear()
-  closeMenus()
-  const query = new URLSearchParams({ page: String(page.value), page_size: String(pageSize) })
-  if (applied.value.q) query.set('q', applied.value.q)
-  if (applied.value.group) query.set('group', applied.value.group)
-  try {
-    const [targets, available] = await Promise.all([
-      auth.request<TargetPage>(
-        'api/v1/targets?' + query.toString(),
-        'GET',
-        undefined,
-        controller.signal,
-      ),
-      auth.request<AvailableServer[]>(
-        'api/v1/servers/available',
-        'GET',
-        undefined,
-        controller.signal,
-      ),
-    ])
-    if (alive && current === loadRevision) {
-      rows.value = targets.items
-      count.value = targets.count
-      servers.value = available
-      status.value = 'ready'
-    }
-  } catch (failure) {
-    if (alive && current === loadRevision) {
-      rows.value = []
-      count.value = 0
-      loadError.value = auth.errorCode(failure)
-      status.value = 'failed'
-    }
-  }
-}
-// 送出草稿成為已套用條件並回第一頁，避免舊分頁超過可見範圍。
+// 重新查詢時一併清除上次操作的錯誤。
 async function search(): Promise<void> {
-  applied.value = { q: q.value, group: group.value }
-  page.value = 1
   error.value = null
-  await load()
+  await list.search()
 }
 // 一次清空草稿與已套用條件；按鈕可能隨條件消失，焦點移回搜尋欄。
 async function clearFilters(): Promise<void> {
@@ -124,37 +78,6 @@ async function clearFilters(): Promise<void> {
   group.value = ''
   await search()
   if (alive) searchInput.value?.focus()
-}
-// 分頁只變更非敏感metadata查詢。
-async function changePage(delta: number): Promise<void> {
-  page.value += delta
-  await load()
-}
-// 群組建議獨立於列表查詢：延遲送出並取消前一個請求；失敗只提示，仍允許手動輸入精確群組。
-function suggestGroups(): void {
-  if (groupTimer) clearTimeout(groupTimer)
-  groupController?.abort()
-  groupTimer = setTimeout(async () => {
-    groupTimer = null
-    const request = new AbortController()
-    groupController = request
-    const query = group.value ? '?' + new URLSearchParams({ q: group.value }).toString() : ''
-    try {
-      const result = await auth.request<TargetGroups>(
-        'api/v1/targets/groups' + query,
-        'GET',
-        undefined,
-        request.signal,
-      )
-      if (alive && groupController === request) {
-        groupOptions.value = result.items
-        groupTruncated.value = result.truncated
-        groupFailed.value = false
-      }
-    } catch {
-      if (alive && groupController === request) groupFailed.value = true
-    }
-  }, GROUP_SUGGEST_DELAY)
 }
 // UI role ceiling與effectiveflags一致，viewer不因意外truthy資料升權。
 function canEdit(row: TargetRow): boolean {
@@ -264,11 +187,6 @@ function permissions(row: TargetRow): void {
   editorTarget.value = null
   revealTarget.value = null
   aclTarget.value = row
-}
-// 選取只保存UUID／Version。
-function select(row: TargetRow, event: Event): void {
-  if ((event.target as HTMLInputElement).checked) selected.value.set(row.id, row.version)
-  else selected.value.delete(row.id)
 }
 // 用明確版本單筆刪除，確認只含metadata名稱；取消時回到原列選單。
 async function remove(row: TargetRow): Promise<void> {
@@ -415,10 +333,8 @@ onMounted(() => {
 // 離頁取消查詢與群組建議，清除所有短命dialog／metadata選取與浮層。
 onBeforeUnmount(() => {
   alive = false
-  loadRevision++
   controller.abort()
-  groupController?.abort()
-  if (groupTimer) clearTimeout(groupTimer)
+  list.dispose()
   document.removeEventListener('visibilitychange', visibilityChanged)
   removeEventListener('resize', closeMenus)
   removeEventListener('scroll', dismissOnScroll, { capture: true })
@@ -428,7 +344,6 @@ onBeforeUnmount(() => {
   editorTarget.value = null
   aclTarget.value = null
   revealTarget.value = null
-  selected.value.clear()
 })
 </script>
 <template>
@@ -589,7 +504,7 @@ onBeforeUnmount(() => {
                     :aria-label="t('targetUI.selectNamed', { name: row.name })"
                     :checked="selected.has(row.id)"
                     :disabled="rowsLocked"
-                    @change="select(row, $event)"
+                    @change="select(row, ($event.target as HTMLInputElement).checked)"
                 /></label>
               </td>
               <th scope="row" class="target-name">

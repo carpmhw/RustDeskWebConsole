@@ -783,3 +783,148 @@ test('target list shows activity by role and keeps evidence states distinct', as
     await fixture.context.dispose()
   }
 })
+
+// 翻頁、快速連續篩選、晚到的舊分頁與權限撤銷都不得留下可批次操作的舊選取；全程使用真實後端與ACL。
+test('target selection never survives paging, late responses or revoked edit access', async ({
+  page,
+}) => {
+  const fixture = await createFixture()
+  try {
+    const server = await api<{ id: string }>(
+      fixture.context,
+      'servers',
+      'POST',
+      {
+        name: 'fixture-server',
+        id_server: 'server.example:21116',
+        relay_server: 'relay.example:21117',
+        public_key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+        transport: 'tcp',
+        enabled: true,
+        allow_private_network: false,
+        version: 0,
+      },
+      fixture.admin.access_token,
+    )
+    const own = await api<{ access_token: string }>(fixture.context, 'auth/login', 'POST', {
+      username: fixture.user.username,
+      password,
+    })
+    // 21筆由operator擁有，另一筆由admin擁有並只授權編輯，後段可單獨撤銷。
+    for (let index = 0; index < 21; index++)
+      await api(
+        fixture.context,
+        'targets',
+        'POST',
+        {
+          name: 'own-' + String(index).padStart(2, '0'),
+          server_id: server.id,
+          rustdesk_id: 'own-' + index,
+        },
+        own.access_token,
+      )
+    const shared = await api<{ id: string; version: number }>(
+      fixture.context,
+      'targets',
+      'POST',
+      { name: 'granted-target', server_id: server.id, rustdesk_id: 'granted' },
+      fixture.admin.access_token,
+    )
+    // 以目前版本改寫唯一一筆operator授權，讀取權保留，只切換編輯權。
+    const grant = async (canEdit: boolean): Promise<void> => {
+      const { items } = await api<{ items: Array<{ id: string; version: number }> }>(
+        fixture.context,
+        'targets?q=granted-target',
+        'GET',
+        undefined,
+        fixture.admin.access_token,
+      )
+      await api(
+        fixture.context,
+        `targets/${shared.id}/permissions`,
+        'PUT',
+        {
+          version: items[0]!.version,
+          grants: [
+            { role: 'operator', can_connect: true, can_view_password: false, can_edit: canEdit },
+          ],
+        },
+        fixture.admin.access_token,
+      )
+    }
+    await grant(true)
+    await loginUi(page, fixture.user.username)
+    await page.goto(base + '/targets')
+    const batch = page.getByRole('group', { name: '批次操作', exact: true })
+    const checked = page.locator('tbody input[type=checkbox]:checked')
+    const search = page.getByLabel('搜尋', { exact: true })
+    // 以目標名稱定位列上的選取框，不依賴列的順序。
+    const pick = (name: string) => page.getByRole('checkbox', { name: `選取 ${name}`, exact: true })
+    // 只攔清單查詢，不影響單筆目標與群組端點。
+    const isList = (url: URL) => url.pathname.endsWith('/api/v1/targets')
+    // 翻到下一頁再翻回，第一頁的選取不得復活。
+    await pick('own-00').check()
+    await expect(batch).toContainText('已選取 1 個目標')
+    await page.getByRole('button', { name: '下一頁', exact: true }).click()
+    await expect(page.getByText('第 2 頁 · 共 22 個目標', { exact: true })).toBeVisible()
+    await expect(pick('own-20')).toBeVisible()
+    await expect(batch).toHaveCount(0)
+    await page.getByRole('button', { name: '上一頁', exact: true }).click()
+    await expect(pick('own-00')).toBeVisible()
+    await expect(checked).toHaveCount(0)
+    await expect(batch).toHaveCount(0)
+    // 第二頁的回應被拖住時連續送出兩次篩選；舊列在讀取中不可選取，最後一次篩選不受舊分頁影響。
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    let held: () => void = () => {}
+    const arrived = new Promise<void>((resolve) => (held = resolve))
+    await page.route(
+      (url) => isList(url) && url.searchParams.get('page') === '2',
+      async (route) => {
+        held()
+        await gate
+        await route.continue().catch(() => undefined)
+      },
+    )
+    await pick('own-00').check()
+    await page.getByRole('button', { name: '下一頁', exact: true }).click()
+    await arrived
+    await expect(batch).toHaveCount(0)
+    await expect(pick('own-00')).toBeDisabled()
+    await search.fill('own-1')
+    await search.press('Enter')
+    await search.fill('own-05')
+    await search.press('Enter')
+    await expect(page.getByText('第 1 頁 · 共 1 個目標', { exact: true })).toBeVisible()
+    await pick('own-05').check()
+    const late = page.waitForResponse(
+      (response) =>
+        isList(new URL(response.url())) && new URL(response.url()).searchParams.get('page') === '2',
+    )
+    release()
+    await (await late).finished()
+    await page.unrouteAll({ behavior: 'wait' })
+    await expect(page.locator('tbody tr')).toHaveCount(1)
+    await expect(page.getByText('第 1 頁 · 共 1 個目標', { exact: true })).toBeVisible()
+    await expect(batch).toContainText('已選取 1 個目標')
+    // 選取後編輯權被撤銷：送出時整批拒絕並重讀，該列只剩檢視與連線，不再可選取或批次刪除。
+    await search.fill('granted-target')
+    await search.press('Enter')
+    await pick('granted-target').check()
+    await grant(false)
+    await page.getByRole('button', { name: '刪除所選', exact: true }).click()
+    await page
+      .getByRole('dialog', { name: '確認刪除' })
+      .getByRole('button', { name: '刪除', exact: true })
+      .click()
+    await expect(page.locator('p.error-message')).toBeVisible()
+    const row = page.locator('tbody tr').filter({ hasText: 'granted-target' })
+    await expect(row).toHaveCount(1)
+    await expect(row.getByRole('link')).toHaveCount(1)
+    await expect(pick('granted-target')).toHaveCount(0)
+    await expect(row.locator('.target-menu')).toHaveCount(0)
+    await expect(batch).toHaveCount(0)
+  } finally {
+    await fixture.context.dispose()
+  }
+})

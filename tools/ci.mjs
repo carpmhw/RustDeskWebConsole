@@ -3,6 +3,9 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+// 共用 runner 可手動選擇的隔離套件；含真機的 compat 只能由操作者在本機執行。
+export const MANUAL_SUITES = ['daily', 'deploy', 'longrun']
+
 // 只將沒有協定、授權或 fixture 職責的使用文件列入快速路徑。
 export function isDocumentationPath(path) {
   if (/[\r\n\0]/.test(path) || path.split('/').some((part) => ['.', '..'].includes(part)))
@@ -29,7 +32,12 @@ export function affectsTestTools(path) {
 }
 
 // main 的 PR 一律發布前驗證；一般文件快檢、dev 日常跑基本測試，未知來源不略過。
-export function verificationScope(paths, eventName, baseRef) {
+// 手動執行可改選單一套件；其他事件忽略套件名稱，未知名稱直接拒絕。
+export function verificationScope(paths, eventName, baseRef, suite) {
+  if (eventName === 'workflow_dispatch' && suite && suite !== 'full') {
+    if (!MANUAL_SUITES.includes(suite)) throw new Error('此套件不能在共用 runner 執行。')
+    return { mode: 'suite', tools: false }
+  }
   const full =
     (eventName === 'pull_request' && baseRef === 'main') ||
     eventName === 'workflow_dispatch' ||
@@ -92,16 +100,19 @@ export function checkDocumentLinks(path, root = process.cwd()) {
 export function verificationPassed(needs, eventName, baseRef) {
   if (needs.changes?.result !== 'success' || needs.docs?.result !== 'success') return false
   const { mode, tools } = needs.changes.outputs ?? {}
-  if (!['docs', 'basic', 'full'].includes(mode) || !['true', 'false'].includes(tools)) return false
+  if (!['docs', 'basic', 'full', 'suite'].includes(mode) || !['true', 'false'].includes(tools))
+    return false
   if (eventName === 'pull_request' && baseRef === 'main' && mode !== 'full') return false
+  if (mode === 'suite' && (eventName !== 'workflow_dispatch' || tools !== 'false')) return false
   if ((mode === 'docs' && tools !== 'false') || (mode === 'full' && tools !== 'true')) return false
   const expected = {
-    checks: mode === 'docs' ? 'skipped' : 'success',
+    checks: ['docs', 'suite'].includes(mode) ? 'skipped' : 'success',
     tools: tools === 'true' ? 'success' : 'skipped',
     runtime: mode === 'full' ? 'success' : 'skipped',
     browser: mode === 'full' ? 'success' : 'skipped',
     e2e: mode === 'full' ? 'success' : 'skipped',
     'rustdesk-desktop': mode === 'full' ? 'success' : 'skipped',
+    regression: mode === 'suite' ? 'success' : 'skipped',
   }
   return Object.entries(expected).every(
     // matrix 的彙總結果也必須符合本次預期範圍。
@@ -121,6 +132,7 @@ function main(command) {
       currentPaths(),
       process.env.CI_EVENT_NAME,
       process.env.CI_BASE_REF,
+      process.env.CI_SELECTED_SUITE,
     )
     appendFileSync(process.env.GITHUB_OUTPUT, `mode=${scope.mode}\ntools=${scope.tools}\n`)
     console.log(`驗證範圍：${scope.mode}；診斷工具：${scope.tools}。`)

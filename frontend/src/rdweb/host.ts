@@ -4,14 +4,13 @@ import { HttpError } from '../api/client'
 import { AttemptLifecycle } from './attempt-lifecycle'
 import { httpTerminal } from './terminal'
 import { interactionClock, INTERACTION_LIMITS as L, textFromBytes } from './interaction-limits'
-import { checkDisplay } from './video-limits'
 import { OPERATION_CODES } from './interaction-types'
 import { clipboardError } from './clipboard-errors'
+import { classifyWorkerEvent, discardWorkerEvent as discard, inputSnapshot } from './worker-events'
 import type {
   HostAttempt,
   InteractionHostHooks,
   InputBatch,
-  InputState,
   ClipboardReply,
   ClipboardTag,
   OperationCode,
@@ -46,16 +45,6 @@ interface ClipboardPending extends ClipboardTag {
   // 整個attempt結束時只拒絕waiter，不再送新控制。
   stop(): void
 }
-const phases = [
-  'connecting',
-  'awaiting_ready',
-  'verifying_identity',
-  'awaiting_hash',
-  'assisting',
-  'awaiting_login',
-  'awaiting_video',
-  'streaming',
-]
 const NO_HOOKS: InteractionHostHooks = {
   // 舊B2 caller不使用input owner，仍保留安全dispatcher。
   inputAck: () => {},
@@ -115,39 +104,6 @@ export function boundedWait<T>(
     }
     if (done) unsubscribe()
   })
-}
-// 遲到資源仍由receiver清理，不能把payload spread到公開state。
-function discard(value: VideoWorkerEvent): void {
-  if (value.type === 'frame' || value.type === 'capabilities') value.frame.close()
-  if (
-    value.type === 'clipboard-data' &&
-    value.bytes instanceof Uint8Array &&
-    value.bytes.byteLength
-  )
-    value.bytes.fill(0)
-}
-// input安全snapshot只採白名單scalar，忽略任何extra origin／文字欄位。
-function inputSnapshot(v: InputState): InputState {
-  checkDisplay(v.display)
-  if (
-    !Number.isSafeInteger(v.input_generation) ||
-    v.input_generation < 0 ||
-    !['windows', 'linux', 'unsupported'].includes(v.platform) ||
-    [v.sas, v.ready, v.keyboard, v.clipboard].some(
-      /* bool不能被truthy字串升權。 */ (b) => typeof b !== 'boolean',
-    )
-  )
-    throw new Error('protocol_error')
-  return {
-    revision: v.revision,
-    input_generation: v.input_generation,
-    display: { display: v.display.display, width: v.display.width, height: v.display.height },
-    platform: v.platform,
-    sas: v.sas,
-    ready: v.ready,
-    keyboard: v.keyboard,
-    clipboard: v.clipboard,
-  }
 }
 export class ConsoleHost {
   #revision = 0
@@ -340,67 +296,69 @@ export class ConsoleHost {
     life: AttemptLifecycle,
   ): void {
     const revision = life.handle.revision
-    if (value.type === 'capabilities') {
-      if (this.#resolveProbe) this.#resolveProbe(value)
-      else value.frame.close()
-    } else if (value.type === 'phase') {
-      if (!phases.includes(value.phase)) throw new Error('protocol_error')
-      this.publish({ phase: value.phase })
-    } else if (value.type === 'assist') void this.assist(target, value, worker, life)
-    else if (value.type === 'peer') this.publish({ peer: value.peer })
-    else if (value.type === 'format') {
-      this.#renderer?.setFormat(revision, value.generation, value.display)
-      // 新影像世代先清舊統計，等該世代自己的資料到達才再顯示。
-      this.publish({
-        stats: undefined,
-        meter: undefined,
-        peer: this.#state.peer ? { ...this.#state.peer, ...value.display } : undefined,
-      })
-    } else if (value.type === 'frame') {
-      if (this.#renderer) this.#renderer.accept(value.frame, value)
-      else value.frame.close()
-    } else if (value.type === 'stats')
-      this.publish({
-        stats: {
-          ...value.stats,
-          fps: this.#state.stats?.fps ?? null,
-          drawMs: this.#state.stats?.drawMs ?? null,
-        },
-      })
-    else if (value.type === 'meter') this.publish({ meter: value.sample })
-    else if (value.type === 'failure') {
-      if (!['network', 'temporary', 'fatal', 'stopped'].includes(value.cause))
-        throw new Error('protocol_error')
-      this.failure({ code: failureCode(value.code), cause: value.cause })
-    } else if (value.type === 'disposed')
-      this.failure({ cause: 'stopped', code: 'connection_failed' })
-    else if (value.type === 'input-state') {
-      const input = inputSnapshot(value)
-      this.publish({ input })
-      if (this.live(revision)) this.hooks.inputState(input)
-    } else if (value.type === 'input-ack') {
-      if (
-        ![value.input_generation, value.batch_id].every(
-          /* 精確primitive tag才能還credit。 */ (n) => Number.isSafeInteger(n) && n >= 0,
-        ) ||
-        value.batch_id < 1 ||
-        typeof value.sent !== 'boolean'
-      )
-        throw new Error('protocol_error')
-      this.hooks.inputAck({
-        revision,
-        input_generation: value.input_generation,
-        batch_id: value.batch_id,
-        sent: value.sent,
-      })
-    } else if (value.type === 'activity') {
-      if (typeof value.open !== 'boolean') throw new Error('protocol_error')
-      this.#socketOpen = value.open
-      this.hooks.activity(revision, value.open)
-    } else if (value.type === 'operation-error') {
-      if (!OPERATION_CODES.includes(value.code)) throw new Error('protocol_error')
-      this.hooks.issue(value.code)
-    } else this.clipboardReply(value)
+    const message = classifyWorkerEvent(value)
+    switch (message.type) {
+      case 'capabilities':
+        if (this.#resolveProbe) this.#resolveProbe(message)
+        else message.frame.close()
+        break
+      case 'phase':
+        this.publish({ phase: message.phase })
+        break
+      case 'assist':
+        void this.assist(target, message, worker, life)
+        break
+      case 'peer':
+        this.publish({ peer: message.peer })
+        break
+      case 'format':
+        this.#renderer?.setFormat(revision, message.generation, message.display)
+        // 新影像世代先清舊統計，等該世代自己的資料到達才再顯示。
+        this.publish({
+          stats: undefined,
+          meter: undefined,
+          peer: this.#state.peer ? { ...this.#state.peer, ...message.display } : undefined,
+        })
+        break
+      case 'frame':
+        if (this.#renderer) this.#renderer.accept(message.frame, message)
+        else message.frame.close()
+        break
+      case 'stats':
+        this.publish({
+          stats: {
+            ...message.stats,
+            fps: this.#state.stats?.fps ?? null,
+            drawMs: this.#state.stats?.drawMs ?? null,
+          },
+        })
+        break
+      case 'meter':
+        this.publish({ meter: message.sample })
+        break
+      case 'failure':
+        this.failure(message.terminal)
+        break
+      case 'disposed':
+        this.failure({ cause: 'stopped', code: 'connection_failed' })
+        break
+      case 'input-state':
+        this.publish({ input: message.input })
+        if (this.live(revision)) this.hooks.inputState(message.input)
+        break
+      case 'input-ack':
+        this.hooks.inputAck(message.ack)
+        break
+      case 'activity':
+        this.#socketOpen = message.open
+        this.hooks.activity(revision, message.open)
+        break
+      case 'operation-error':
+        this.hooks.issue(message.code)
+        break
+      case 'clipboard':
+        this.clipboardReply(message.reply)
+    }
   }
   // 主動終止只settle当前life；終態發布讀lifecycle的最終固定分類。
   private failure(terminal: Terminal): void {
@@ -631,10 +589,6 @@ export class ConsoleHost {
   }
   // late data先清，cancelled只有matchingtag才解除當次watchdog。
   private clipboardReply(reply: ClipboardReply): void {
-    if (!Number.isSafeInteger(reply.request_id) || reply.request_id < 1) {
-      discard(reply)
-      throw new Error('protocol_error')
-    }
     if (
       reply.type === 'clipboard-cancelled' &&
       this.#clipboardCancelling?.revision === reply.revision &&

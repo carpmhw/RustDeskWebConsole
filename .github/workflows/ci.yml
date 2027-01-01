@@ -4,18 +4,26 @@ on:
     branches: [main, dev]
   pull_request:
     types: [opened, synchronize, reopened, edited]
+  # 預設仍是完整發布前驗證；也可只跑一個隔離套件。含真機的 compat 由操作者在本機執行，不列入選單。
   workflow_dispatch:
+    inputs:
+      suite:
+        description: 驗證範圍
+        type: choice
+        options: [full, daily, deploy, longrun]
+        default: full
 permissions:
   contents: read
 # 只取消同一 PR 的舊執行；分支 push 的完整驗證不被新提交中斷。
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.suite || 'full' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # 差異的 SHA 透過環境傳遞，不將事件資料插入 shell 程式。
 env:
   CI_EVENT_NAME: ${{ github.event_name }}
   CI_BASE_REF: ${{ github.base_ref }}
   CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+  CI_SELECTED_SUITE: ${{ inputs.suite }}
 jobs:
   changes:
     runs-on: ubuntu-latest
@@ -31,7 +39,7 @@ jobs:
         with:
           node-version: '24'
       - name: Verify CI scope and aggregate gate
-        run: node --test tools/test-ci.mjs
+        run: node --test tools/test-ci.mjs tools/test-regression-suites.mjs
       - name: Select verification scope
         id: scope
         run: node tools/ci.mjs detect
@@ -52,7 +60,7 @@ jobs:
         run: node tools/ci.mjs docs
   checks:
     needs: changes
-    if: needs.changes.outputs.mode != 'docs'
+    if: contains(fromJSON('["basic", "full"]'), needs.changes.outputs.mode)
     timeout-minutes: 20
     runs-on: ubuntu-latest
     env:
@@ -298,10 +306,29 @@ jobs:
       - name: Cleanup test containers
         if: always()
         run: docker compose -f frontend/e2e/docker/docker-compose.rustdesk-test.yml --profile acceptance down
+  # 只在手動選擇單一套件時執行；逐組對帳，失敗、阻塞或漏跑都不通過。
+  regression:
+    needs: changes
+    if: needs.changes.outputs.mode == 'suite'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore locked dependencies
+        run: (cd frontend && corepack pnpm install --frozen-lockfile)
+      - name: Install Chromium
+        run: (cd frontend && corepack pnpm exec playwright install --with-deps chromium)
+      - name: Run selected suite
+        run: node tools/regression-suites.mjs "$CI_SELECTED_SUITE"
   # 保留既有 required check 名稱；不讓上游失敗或非預期略過變成綠燈。
+  # 單一套件改用另一個名稱，避免以部分範圍滿足 main 的必要檢查。
   build-test:
+    name: ${{ (inputs.suite || 'full') == 'full' && 'build-test' || 'regression-suite' }}
     if: always()
-    needs: [changes, docs, checks, tools, runtime, browser, e2e, rustdesk-desktop]
+    needs: [changes, docs, checks, tools, runtime, browser, e2e, rustdesk-desktop, regression]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

@@ -46,6 +46,40 @@ node --test frontend/e2e/scripts/test-e2e-layout.mjs frontend/e2e/scripts/test-m
 
 其他真實驗收入口為 `scripts/test-m3a-relay.sh`、`test-m3b1-login.sh`、`test-m3b2-video.sh`、`test-m3b3-input.sh` 與各 reconnect runner。直接呼叫 Playwright 不會自動準備官方 runtime、登入憑證或隔離服務；Windows runtime 必須由操作者透過程序環境提供。Windows 真機執行期間，受控端不得有其他控制連線，也不要操作受控端滑鼠鍵盤；記事本移動或縮放後須重新量測幾何（`scripts/measure-windows-editor-geometry.ps1`）。Windows 受控端以新版記事本進行文字 oracle 時，須先在記事本設定關閉「拼字檢查」與「自動更正」；開啟時記事本會在英文字後接空白時偶發吞掉下一個字，與 RdWeb 傳送無關。RustDesk 開源版受控端每次連線都會讓連線管理視窗搶前景，約 3 秒後自動縮小；Windows 路徑在影像就緒後固定等待 `WINDOWS_CM_SETTLE_MS`（`real/windows-timing.ts`）再操作記事本。記事本在點擊後套用 Ctrl+A 較慢，Windows oracle 的連續組合鍵之間固定間隔 `WINDOWS_CHORD_GAP_MS`，模擬真人按鍵節奏。同一點 500ms 內的連續點擊會被判為雙擊而選字，Windows oracle 首次點擊編輯區（`windowsClickAnchor`），之後的接收／貼上前改點記事本標題列空白處（`windowsTitleBarAnchor`，相距 40px），避免負載下點擊晚於 Ctrl+A 被處理而取消全選；錨點偏移依 Windows 11 記事本分頁列＋選單列、約 125% 縮放量測，版面或縮放不同須重新量測。`scripts/test-*.mjs` 包含需要 Docker、PowerShell 或真實 runtime 的診斷，不應將整個 glob 視為一般單元測試。
 
+## 可選回歸套件
+
+`tools/regression-suites.mjs` 依固定套件名稱逐組執行既有 runner，最後列出每個組合的平台、版本、瀏覽器、驗證種類與結果。各 runner 仍可單獨執行。
+
+```sh
+# 先預覽組合與實際指令，不啟動任何環境
+node tools/regression-suites.mjs deploy --dry-run
+
+# 執行；同一主機一次只跑一個套件
+node tools/regression-suites.mjs deploy
+```
+
+| 套件      | 範圍                                                                                   | 必要環境                                     |
+| --------- | -------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `daily`   | 公開 UI harness，以及管理功能在 `/a/b/c + preserve` 的代表路徑；不代表完整部署矩陣     | Docker、Playwright Chromium                  |
+| `deploy`  | 兩容器與單容器各六組（三個 base path × `preserve`／`strip`），另含單容器監督行為       | 同上，另需免密碼 sudo                        |
+| `longrun` | `/rdweb + preserve` 的重連安全、長時、ingress 與連續 50 次可靠性                       | Docker、Playwright Chromium                  |
+| `compat`  | Linux X11／1.5.0 與 Windows 11／1.5.1，各以 Chromium、Edge 執行；另列 Windows 工具契約 | 同上，另需 Microsoft Edge 與 Windows runtime |
+
+| 結果   | 意義                                                                                          |
+| ------ | --------------------------------------------------------------------------------------------- |
+| 通過   | runner 正常結束，且確實有案例通過                                                             |
+| 失敗   | runner 回報失敗或無法啟動，包含缺少 Docker、Playwright Chromium 等工具                        |
+| 阻塞   | 缺少 Microsoft Edge 或 Windows runtime，或 runner 以退出碼 2 拒絕；不代表產品失敗，也不算通過 |
+| 未執行 | 中斷後未輪到、沒有案例通過，或出現非預期略過                                                  |
+
+- 單一組合失敗不會中止其餘組合。退出碼：`0` 全部通過、`1` 有失敗、`2` 參數錯誤、`3` 沒有失敗但有阻塞或未執行、`130` 中斷。中斷後會等目前組合結束並清理才停止，請勿強制終止。
+- 驗證種類分為 `模擬`、`契約`、`隔離整合` 與 `真機`。契約檢查只確認 Windows 工具本身，不能代替真機；缺少 Windows runtime 時，真機組合一律列為阻塞。
+- 入口會忽略呼叫端遺留的矩陣變數，避免範圍被縮小；`RDWEB_WINDOWS_*` 只交給真機組合。
+- 部署 runner 依階段略過不適用的案例，略過數會列在結果中；其他套件出現略過即視為未執行。
+- 執行期間避免同一主機的其他專案建立或移除 Docker 網路。Chromium 偵測到網路介面變動時，會以 `ERR_NETWORK_CHANGED` 中斷尚未取得連線的請求，本機位址也受影響，可能使任一案例逾時。遇到這類失敗應先核對時間，再於主機空閒時完整重跑，不放寬等待或自動重試。
+- `longrun` 只判定行為。效能須以下一節的工具在相同條件下比較，沒有基準時不判定改善或退步。可靠性報告已存在時 runner 會拒絕覆寫，須先將 `artifacts/m3b3-linux-reliability.json` 移到其他位置。
+- GitHub 手動執行 workflow 時可選 `daily`、`deploy` 或 `longrun`，預設 `full` 維持原本的發布前驗證。`compat` 含真機，只能由操作者在本機執行。單一套件的彙總檢查名稱為 `regression-suite`，不能代替 `main` 的必要檢查 `build-test`。
+
 ## 效能與資源量測
 
 `tools/performance.mjs` 以隔離資源重跑固定負載，輸出終端摘要與允許欄位的 JSON 報告。報告預設寫入受 Git 忽略的 `artifacts/performance/`，不含主機名稱、位址、完整命令、畫面或憑證。此工具供人工對照，不列入 CI。
@@ -91,13 +125,13 @@ node tools/performance.mjs compare --baseline a1.json,a2.json,a3.json --candidat
 
 - 一般 PR 與 `dev`／`main` push 執行建置、前後端單元／整合測試、lint、audit 與授權檢查；一般純文件變更只做文件檢查。
 - 診斷工具與目錄／runner 契約只在工具、E2E、共用協定 helper、部署、依賴或工具鏈設定變更時執行；發布前驗證一律包含。
-- 指向 `main` 的 PR（包含 `dev → main`，即使只有文件變更）以及手動執行 workflow，執行發布前完整驗證。合併後的 `main` push 不重複啟動 E2E。
+- 指向 `main` 的 PR（包含 `dev → main`，即使只有文件變更）以及手動執行 workflow（預設範圍），執行發布前完整驗證；手動執行另可只選一個回歸套件。合併後的 `main` push 不重複啟動 E2E。
 - 發布前管理頁測試分為 `management` 與 `proxy`：前者在 `/a/b/c + preserve` 執行非 `@proxy` 的功能與布局案例，後者在三種 base path × 兩種代理模式執行標記 `@proxy` 的真實登入／refresh／logout、資源路徑、Cookie／redirect／WebSocket 契約。
 - 官方瀏覽器登入仍走原六組路徑 × TCP／WS；影像、輸入與有限重連的完整功能案例在 `/a/b/c + preserve` 執行，TCP／WS 皆保留。這是 CI 的分層覆蓋策略，不宣稱每個功能都已跑過原六組矩陣。
 - reconnect-security、longrun、ingress 與原始 50 次 reliability 依既有 scope 在 `/rdweb + preserve` 執行；不縮短期限、退避、限流或可靠性序列。公開 UI 與 proxy browser harness 也納入發布前檢查。Windows 原生操作、SAS／IME 與文字診斷仍需操作者 runtime，不由 Linux CI 代替。
 - `real/reconnect-routing.ts` 只校準 Main 的 Playwright WebSocket route；Dedicated Worker 不受該 API 攔截，Worker 中斷由 `proxy/worker.spec.ts` 的真 loopback 代理驗證，不將 Main route 的結果視為 Worker 通過。
 - 未指定 `RDWEB_E2E_MATRIX` 的管理 runner，以及其他 runner 的預設值，仍保留原本完整矩陣，供需要逐項交叉驗收時執行。
-- 正式部署：`deploy`（兩容器，`test-m4-deploy.sh`）與 `deploy-single`（單容器，先跑 `tools/test-single-supervise.mjs` 監督行為，再跑 `test-single-deploy.sh`）在 CI 各執行 `/rdweb + preserve` 一組，含重啟、備份還原與映像秘密檢查；單容器另含由兩容器版備份搬移後真實連線，以及兩版安全標頭一致。兩者的六組矩陣於本機發布前驗收執行（不設 `RDWEB_M4_*`／`RDWEB_SINGLE_*` 即為六組）。
+- 正式部署：`deploy`（兩容器，`test-m4-deploy.sh`）與 `deploy-single`（單容器，先跑 `tools/test-single-supervise.mjs` 監督行為，再跑 `test-single-deploy.sh`）在 CI 發布前驗證各執行 `/rdweb + preserve` 一組，含重啟、備份還原與映像秘密檢查；單容器另含由兩容器版備份搬移後真實連線，以及兩版安全標頭一致。兩者的六組矩陣於本機發布前驗收執行（使用 `deploy` 回歸套件，或不設 `RDWEB_M4_*`／`RDWEB_SINGLE_*` 直接執行 runner）。
 
 ```sh
 # 一組完整管理功能／布局（排除由代理矩陣執行的契約）
